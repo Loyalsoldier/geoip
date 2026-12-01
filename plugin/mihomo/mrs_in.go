@@ -138,7 +138,7 @@ func (m *mrs_in) GetDescription() string {
 }
 
 func (m *mrs_in) Input(container lib.Container) (lib.Container, error) {
-	entries := make(map[string]*lib.Entry)
+	entries := make(map[string]lib.Entry)
 	var err error
 
 	switch {
@@ -183,7 +183,7 @@ func (m *mrs_in) Input(container lib.Container) (lib.Container, error) {
 	return container, nil
 }
 
-func (m *mrs_in) walkDir(dir string, entries map[string]*lib.Entry) error {
+func (m *mrs_in) walkDir(dir string, entries map[string]lib.Entry) error {
 	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -202,7 +202,7 @@ func (m *mrs_in) walkDir(dir string, entries map[string]*lib.Entry) error {
 	return err
 }
 
-func (m *mrs_in) walkLocalFile(path, name string, entries map[string]*lib.Entry) error {
+func (m *mrs_in) walkLocalFile(path, name string, entries map[string]lib.Entry) error {
 	entryName := ""
 	name = strings.TrimSpace(name)
 	if name != "" {
@@ -240,7 +240,7 @@ func (m *mrs_in) walkLocalFile(path, name string, entries map[string]*lib.Entry)
 	return nil
 }
 
-func (m *mrs_in) walkRemoteFile(url, name string, entries map[string]*lib.Entry) error {
+func (m *mrs_in) walkRemoteFile(url, name string, entries map[string]lib.Entry) error {
 	resp, err := http.Get(url)
 	if err != nil {
 		return err
@@ -258,7 +258,7 @@ func (m *mrs_in) walkRemoteFile(url, name string, entries map[string]*lib.Entry)
 	return nil
 }
 
-func (m *mrs_in) generateEntries(name string, reader io.Reader, entries map[string]*lib.Entry) error {
+func (m *mrs_in) generateEntries(name string, reader io.Reader, entries map[string]lib.Entry) error {
 	name = strings.ToUpper(name)
 
 	if len(m.Want) > 0 && !m.Want[name] {
@@ -284,7 +284,7 @@ func (m *mrs_in) generateEntries(name string, reader io.Reader, entries map[stri
 	return nil
 }
 
-func (m *mrs_in) parseMRS(data []byte, entry *lib.Entry) error {
+func (m *mrs_in) parseMRS(data []byte, entry lib.Entry) error {
 	reader, err := zstd.NewReader(bytes.NewReader(data))
 	if err != nil {
 		return err

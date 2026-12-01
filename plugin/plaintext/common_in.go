@@ -158,7 +158,7 @@ func WithRemoveSuffixesInLine(suffixes []string) lib.InputOption {
 	}
 }
 
-func (t *text_in) scanFile(reader io.Reader, entry *lib.Entry) error {
+func (t *text_in) scanFile(reader io.Reader, entry lib.Entry) error {
 	var err error
 	switch t.Type {
 	case TypeTextIn:
@@ -178,7 +178,7 @@ func (t *text_in) scanFile(reader io.Reader, entry *lib.Entry) error {
 	return err
 }
 
-func (t *text_in) scanFileForTextIn(reader io.Reader, entry *lib.Entry) error {
+func (t *text_in) scanFileForTextIn(reader io.Reader, entry lib.Entry) error {
 	scanner := bufio.NewScanner(reader)
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -231,7 +231,7 @@ func (t *text_in) readClashRuleSetYAMLFile(reader io.Reader) ([]string, error) {
 	return payload.Payload, nil
 }
 
-func (t *text_in) scanFileForClashIPCIDRRuleSetIn(reader io.Reader, entry *lib.Entry) error {
+func (t *text_in) scanFileForClashIPCIDRRuleSetIn(reader io.Reader, entry lib.Entry) error {
 	payload, err := t.readClashRuleSetYAMLFile(reader)
 	if err != nil {
 		return err
@@ -250,7 +250,7 @@ func (t *text_in) scanFileForClashIPCIDRRuleSetIn(reader io.Reader, entry *lib.E
 	return nil
 }
 
-func (t *text_in) scanFileForClashClassicalRuleSetIn(reader io.Reader, entry *lib.Entry) error {
+func (t *text_in) scanFileForClashClassicalRuleSetIn(reader io.Reader, entry lib.Entry) error {
 	payload, err := t.readClashRuleSetYAMLFile(reader)
 	if err != nil {
 		return err
@@ -285,7 +285,7 @@ func (t *text_in) scanFileForClashClassicalRuleSetIn(reader io.Reader, entry *li
 	return nil
 }
 
-func (t *text_in) scanFileForSurgeRuleSetIn(reader io.Reader, entry *lib.Entry) error {
+func (t *text_in) scanFileForSurgeRuleSetIn(reader io.Reader, entry lib.Entry) error {
 	scanner := bufio.NewScanner(reader)
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -324,7 +324,7 @@ func (t *text_in) scanFileForSurgeRuleSetIn(reader io.Reader, entry *lib.Entry) 
 	return nil
 }
 
-func (t *text_in) scanFileForJSONIn(reader io.Reader, entry *lib.Entry) error {
+func (t *text_in) scanFileForJSONIn(reader io.Reader, entry lib.Entry) error {
 	data, err := io.ReadAll(reader)
 	if err != nil {
 		return err
@@ -348,7 +348,7 @@ func (t *text_in) scanFileForJSONIn(reader io.Reader, entry *lib.Entry) error {
 	return nil
 }
 
-func (t *text_in) processJSONResult(result gjson.Result, entry *lib.Entry) error {
+func (t *text_in) processJSONResult(result gjson.Result, entry lib.Entry) error {
 	switch {
 	case !result.Exists():
 		return fmt.Errorf("invalid IP address or CIDR (value not exist), please check your specified JSON path or JSON source")

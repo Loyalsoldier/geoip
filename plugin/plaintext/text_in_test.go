@@ -17,7 +17,7 @@ type failingAddContainer struct {
 	err error
 }
 
-func (c failingAddContainer) Add(*lib.Entry, ...lib.IgnoreIPOption) error { return c.err }
+func (c failingAddContainer) Add(lib.Entry, ...lib.IgnoreIPOption) error { return c.err }
 
 func TestTextInInputAddError(t *testing.T) {
 	wantErr := errors.New("add failed")
@@ -176,7 +176,7 @@ func TestTextInWalkLocalFileUnwantedFromDir(t *testing.T) {
 	dir := t.TempDir()
 	p := writeTestFile(t, dir, "cn.txt", "1.1.1.1\n")
 	in := &text_in{Type: TypeTextIn, Want: map[string]bool{"US": true}}
-	entries := make(map[string]*lib.Entry)
+	entries := make(map[string]lib.Entry)
 	if err := in.walkLocalFile(p, "", entries); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -187,7 +187,7 @@ func TestTextInWalkLocalFileUnwantedFromDir(t *testing.T) {
 
 func TestTextInAppendIPOrCIDR(t *testing.T) {
 	in := &text_in{}
-	entries := make(map[string]*lib.Entry)
+	entries := make(map[string]lib.Entry)
 	if err := in.appendIPOrCIDR(nil, "test", entries); err != nil || len(entries) != 0 {
 		t.Fatalf("empty input should be a no-op: err=%v len=%d", err, len(entries))
 	}
@@ -208,7 +208,7 @@ func TestTextInWalkDirNames(t *testing.T) {
 	writeTestFile(t, dir, "a.txt", "1.1.1.1\n")
 	writeTestFile(t, dir, "b.txt", "2.2.2.2\n")
 	in := &text_in{Type: TypeTextIn}
-	entries := make(map[string]*lib.Entry)
+	entries := make(map[string]lib.Entry)
 	if err := in.walkDir(dir, entries); err != nil {
 		t.Fatal(err)
 	}

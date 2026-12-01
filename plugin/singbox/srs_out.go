@@ -184,7 +184,7 @@ func (s *srs_out) filterAndSortList(container lib.Container) []string {
 	return list
 }
 
-func (s *srs_out) generate(entry *lib.Entry) error {
+func (s *srs_out) generate(entry lib.Entry) error {
 	ruleset, err := s.marshalRuleSet(entry)
 	if err != nil {
 		return err
@@ -198,7 +198,7 @@ func (s *srs_out) generate(entry *lib.Entry) error {
 	return nil
 }
 
-func (s *srs_out) marshalRuleSet(entry *lib.Entry) (*option.PlainRuleSet, error) {
+func (s *srs_out) marshalRuleSet(entry lib.Entry) (*option.PlainRuleSet, error) {
 	entryCidr, err := entry.MarshalText(lib.GetIgnoreIPType(s.OnlyIPType))
 	if err != nil {
 		return nil, err

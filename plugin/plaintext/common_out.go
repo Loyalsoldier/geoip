@@ -153,7 +153,7 @@ func WithAddSuffixInLine(suffix string) lib.OutputOption {
 	}
 }
 
-func (t *text_out) marshalBytes(entry *lib.Entry) ([]byte, error) {
+func (t *text_out) marshalBytes(entry lib.Entry) ([]byte, error) {
 	entryCidr, err := entry.MarshalText(lib.GetIgnoreIPType(t.OnlyIPType))
 	if err != nil {
 		return nil, err

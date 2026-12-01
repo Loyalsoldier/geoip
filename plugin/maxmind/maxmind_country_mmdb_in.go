@@ -67,7 +67,7 @@ func (g *geolite2_country_mmdb_in) Input(container lib.Container) (lib.Container
 		return nil, fmt.Errorf("❌ [type %s | action %s] %w", g.Type, g.Action, err)
 	}
 
-	entries := make(map[string]*lib.Entry)
+	entries := make(map[string]lib.Entry)
 	err = g.generateEntries(content, entries)
 	if err != nil {
 		return nil, fmt.Errorf("❌ [type %s | action %s] %w", g.Type, g.Action, err)
@@ -97,7 +97,7 @@ func (g *geolite2_country_mmdb_in) Input(container lib.Container) (lib.Container
 	return container, nil
 }
 
-func (g *geolite2_country_mmdb_in) generateEntries(content []byte, entries map[string]*lib.Entry) error {
+func (g *geolite2_country_mmdb_in) generateEntries(content []byte, entries map[string]lib.Entry) error {
 	db, err := maxminddb.OpenBytes(content)
 	if err != nil {
 		return err

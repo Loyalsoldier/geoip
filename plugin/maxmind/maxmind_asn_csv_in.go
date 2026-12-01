@@ -102,7 +102,7 @@ func (g *geolite2_asn_csv_in) GetDescription() string {
 }
 
 func (g *geolite2_asn_csv_in) Input(container lib.Container) (lib.Container, error) {
-	entries := make(map[string]*lib.Entry)
+	entries := make(map[string]lib.Entry)
 
 	if g.IPv4File != "" {
 		if err := g.process(g.IPv4File, entries); err != nil {
@@ -140,9 +140,9 @@ func (g *geolite2_asn_csv_in) Input(container lib.Container) (lib.Container, err
 	return container, nil
 }
 
-func (g *geolite2_asn_csv_in) process(file string, entries map[string]*lib.Entry) error {
+func (g *geolite2_asn_csv_in) process(file string, entries map[string]lib.Entry) error {
 	if entries == nil {
-		entries = make(map[string]*lib.Entry)
+		entries = make(map[string]lib.Entry)
 	}
 
 	var f io.ReadCloser

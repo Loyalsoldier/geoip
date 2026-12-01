@@ -20,14 +20,14 @@ type mockContainer struct {
 	lookupErr error
 }
 
-func (m *mockContainer) Add(entry *lib.Entry, opts ...lib.IgnoreIPOption) error {
+func (m *mockContainer) Add(entry lib.Entry, opts ...lib.IgnoreIPOption) error {
 	if m.addErr != nil {
 		return m.addErr
 	}
 	return m.Container.Add(entry, opts...)
 }
 
-func (m *mockContainer) Remove(entry *lib.Entry, rCase lib.CaseRemove, opts ...lib.IgnoreIPOption) error {
+func (m *mockContainer) Remove(entry lib.Entry, rCase lib.CaseRemove, opts ...lib.IgnoreIPOption) error {
 	if m.removeErr != nil {
 		return m.removeErr
 	}

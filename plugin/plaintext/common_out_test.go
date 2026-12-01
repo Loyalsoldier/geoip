@@ -87,7 +87,7 @@ func TestMarshalBytes(t *testing.T) {
 	tests := []struct {
 		name    string
 		out     text_out
-		entry   *lib.Entry
+		entry   lib.Entry
 		want    string
 		wantErr bool
 	}{
