@@ -68,9 +68,11 @@ func (c *container) Add(entry Entry, opts ...IgnoreIPOption) error {
 	if entry == nil {
 		return ErrInvalidEntry
 	}
-	if entry.GetName() == "" {
+	name := entry.GetName()
+	if name == "" {
 		return ErrInvalidEntryName
 	}
+	originalEntry, found := c.GetEntry(name)
 
 	var ignoreIPType IPType
 	for _, opt := range opts {
@@ -78,9 +80,6 @@ func (c *container) Add(entry Entry, opts ...IgnoreIPOption) error {
 			ignoreIPType = opt()
 		}
 	}
-
-	name := entry.GetName()
-	originalEntry, found := c.GetEntry(name)
 
 	switch found {
 	case true:
@@ -107,8 +106,10 @@ func (c *container) Remove(entry Entry, rCase CaseRemove, opts ...IgnoreIPOption
 	if entry == nil {
 		return ErrInvalidEntry
 	}
-
 	name := entry.GetName()
+	if name == "" {
+		return ErrInvalidEntryName
+	}
 	originalEntry, found := c.GetEntry(name)
 	if !found {
 		return fmt.Errorf("entry %s not found", name)
