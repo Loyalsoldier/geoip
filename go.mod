@@ -8,10 +8,10 @@ require (
 	github.com/metacubex/mihomo v1.19.34
 	github.com/oschwald/geoip2-golang/v2 v2.5.0
 	github.com/oschwald/maxminddb-golang/v2 v2.9.1
-	github.com/sagernet/sing-box v1.14.4
+	github.com/sagernet/sing-box v1.14.6
 	github.com/spf13/cobra v1.10.2
-	github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f
-	github.com/tidwall/gjson v1.20.5
+	github.com/tailscale/hujson v0.0.0-20261128205455-cb690bbf4833
+	github.com/tidwall/gjson v1.20.7
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v2 v2.4.0
@@ -39,7 +39,7 @@ require (
 	github.com/miekg/dns v1.1.72 // indirect
 	github.com/openacid/low v0.1.21 // indirect
 	github.com/oschwald/maxminddb-golang v1.13.1 // indirect
-	github.com/sagernet/sing v0.9.7-0.20261023115459-5dc452e537bf // indirect
+	github.com/sagernet/sing v0.9.7-0.20261127131305-db09250ecaed // indirect
 	github.com/samber/lo v1.53.0 // indirect
 	github.com/sirupsen/logrus v1.9.4 // indirect
 	github.com/spf13/pflag v1.0.10 // indirect
