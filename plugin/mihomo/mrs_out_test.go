@@ -225,7 +225,7 @@ func TestMRSOut_Output(t *testing.T) {
 		{
 			name:    "entry without required ip type",
 			out:     func(dir string) *mrs_out { return &mrs_out{OutputDir: dir, Want: []string{"v6"}, OnlyIPType: lib.IPv4} },
-			wantErr: "has no prefix",
+			wantErr: "has no IP range",
 		},
 		{
 			name: "output dir is a file",

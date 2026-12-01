@@ -24,14 +24,14 @@ type mockContainer struct {
 	removeErr error
 }
 
-func (m *mockContainer) Add(entry *lib.Entry, opts ...lib.IgnoreIPOption) error {
+func (m *mockContainer) Add(entry lib.Entry, opts ...lib.IgnoreIPOption) error {
 	if m.addErr != nil {
 		return m.addErr
 	}
 	return m.Container.Add(entry, opts...)
 }
 
-func (m *mockContainer) Remove(entry *lib.Entry, rCase lib.CaseRemove, opts ...lib.IgnoreIPOption) error {
+func (m *mockContainer) Remove(entry lib.Entry, rCase lib.CaseRemove, opts ...lib.IgnoreIPOption) error {
 	if m.removeErr != nil {
 		return m.removeErr
 	}
@@ -202,7 +202,7 @@ func TestSRSIn_generateEntries(t *testing.T) {
 
 	t.Run("not wanted is skipped", func(t *testing.T) {
 		m := &srs_in{Want: map[string]bool{"US": true}}
-		entries := map[string]*lib.Entry{}
+		entries := map[string]lib.Entry{}
 		if err := m.generateEntries("cn", bytes.NewReader(valid), entries); err != nil {
 			t.Fatal(err)
 		}
@@ -213,14 +213,14 @@ func TestSRSIn_generateEntries(t *testing.T) {
 
 	t.Run("read error", func(t *testing.T) {
 		m := &srs_in{}
-		if err := m.generateEntries("cn", errReader{}, map[string]*lib.Entry{}); err == nil {
+		if err := m.generateEntries("cn", errReader{}, map[string]lib.Entry{}); err == nil {
 			t.Fatal("expected error")
 		}
 	})
 
 	t.Run("merges into existing entry", func(t *testing.T) {
 		m := &srs_in{Want: map[string]bool{"CN": true}}
-		entries := map[string]*lib.Entry{}
+		entries := map[string]lib.Entry{}
 		if err := m.generateEntries("cn", bytes.NewReader(valid), entries); err != nil {
 			t.Fatal(err)
 		}

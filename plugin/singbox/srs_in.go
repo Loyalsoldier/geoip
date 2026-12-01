@@ -132,7 +132,7 @@ func (s *srs_in) GetDescription() string {
 }
 
 func (s *srs_in) Input(container lib.Container) (lib.Container, error) {
-	entries := make(map[string]*lib.Entry)
+	entries := make(map[string]lib.Entry)
 	var err error
 
 	switch {
@@ -177,7 +177,7 @@ func (s *srs_in) Input(container lib.Container) (lib.Container, error) {
 	return container, nil
 }
 
-func (s *srs_in) walkDir(dir string, entries map[string]*lib.Entry) error {
+func (s *srs_in) walkDir(dir string, entries map[string]lib.Entry) error {
 	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -196,7 +196,7 @@ func (s *srs_in) walkDir(dir string, entries map[string]*lib.Entry) error {
 	return err
 }
 
-func (s *srs_in) walkLocalFile(path, name string, entries map[string]*lib.Entry) error {
+func (s *srs_in) walkLocalFile(path, name string, entries map[string]lib.Entry) error {
 	entryName := ""
 	name = strings.TrimSpace(name)
 	if name != "" {
@@ -234,7 +234,7 @@ func (s *srs_in) walkLocalFile(path, name string, entries map[string]*lib.Entry)
 	return nil
 }
 
-func (s *srs_in) walkRemoteFile(url, name string, entries map[string]*lib.Entry) error {
+func (s *srs_in) walkRemoteFile(url, name string, entries map[string]lib.Entry) error {
 	resp, err := http.Get(url)
 	if err != nil {
 		return err
@@ -252,7 +252,7 @@ func (s *srs_in) walkRemoteFile(url, name string, entries map[string]*lib.Entry)
 	return nil
 }
 
-func (s *srs_in) generateEntries(name string, reader io.Reader, entries map[string]*lib.Entry) error {
+func (s *srs_in) generateEntries(name string, reader io.Reader, entries map[string]lib.Entry) error {
 	name = strings.ToUpper(name)
 
 	if len(s.Want) > 0 && !s.Want[name] {

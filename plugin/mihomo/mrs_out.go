@@ -185,7 +185,7 @@ func (m *mrs_out) filterAndSortList(container lib.Container) []string {
 	return list
 }
 
-func (m *mrs_out) generate(entry *lib.Entry) error {
+func (m *mrs_out) generate(entry lib.Entry) error {
 	ipRanges, err := entry.MarshalIPRange(lib.GetIgnoreIPType(m.OnlyIPType))
 	if err != nil {
 		return err
