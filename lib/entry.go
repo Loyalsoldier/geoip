@@ -65,12 +65,26 @@ func (e *entry) hasIPv6Set() bool {
 	return e.ipv6Set != nil
 }
 
+// SetIPv4Builder replaces the IPv4 builder of the entry and drops the
+// IPv4 set built from the previous builder. Setting a non-nil builder
+// on a finalized entry makes the entry modifiable again.
 func (e *entry) SetIPv4Builder(builder *netipx.IPSetBuilder) {
 	e.ipv4Builder = builder
+	e.ipv4Set = nil
+	if builder != nil {
+		e.isFinal = false
+	}
 }
 
+// SetIPv6Builder replaces the IPv6 builder of the entry and drops the
+// IPv6 set built from the previous builder. Setting a non-nil builder
+// on a finalized entry makes the entry modifiable again.
 func (e *entry) SetIPv6Builder(builder *netipx.IPSetBuilder) {
 	e.ipv6Builder = builder
+	e.ipv6Set = nil
+	if builder != nil {
+		e.isFinal = false
+	}
 }
 
 func (e *entry) buildIPSet() error {

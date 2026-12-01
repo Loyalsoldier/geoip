@@ -65,6 +65,13 @@ func (c *container) Loop() <-chan Entry {
 }
 
 func (c *container) Add(entry Entry, opts ...IgnoreIPOption) error {
+	if entry == nil {
+		return ErrInvalidEntry
+	}
+	if entry.GetName() == "" {
+		return ErrInvalidEntryName
+	}
+
 	var ignoreIPType IPType
 	for _, opt := range opts {
 		if opt != nil {
@@ -97,6 +104,10 @@ func (c *container) Add(entry Entry, opts ...IgnoreIPOption) error {
 }
 
 func (c *container) Remove(entry Entry, rCase CaseRemove, opts ...IgnoreIPOption) error {
+	if entry == nil {
+		return ErrInvalidEntry
+	}
+
 	name := entry.GetName()
 	originalEntry, found := c.GetEntry(name)
 	if !found {
