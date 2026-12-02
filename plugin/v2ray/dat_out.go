@@ -242,7 +242,7 @@ func (g *geoip_dat_out) filterAndSortList(container lib.Container) []string {
 	return list
 }
 
-func (g *geoip_dat_out) generateGeoIP(entry *lib.Entry) (*GeoIP, error) {
+func (g *geoip_dat_out) generateGeoIP(entry lib.Entry) (*GeoIP, error) {
 	entryCidr, err := entry.MarshalPrefix(lib.GetIgnoreIPType(g.OnlyIPType))
 	if err != nil {
 		return nil, err

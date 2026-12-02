@@ -18,7 +18,7 @@ func assertCIDRs(t *testing.T, got, want []string) {
 	}
 }
 
-func entryCIDRs(t *testing.T, entry *lib.Entry) []string {
+func entryCIDRs(t *testing.T, entry lib.Entry) []string {
 	t.Helper()
 	cidrs, err := entry.MarshalText()
 	if err != nil {

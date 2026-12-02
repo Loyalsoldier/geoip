@@ -13,5 +13,8 @@ var (
 	ErrInvalidCIDR         = errors.New("invalid CIDR")
 	ErrInvalidPrefix       = errors.New("invalid prefix")
 	ErrInvalidPrefixType   = errors.New("invalid prefix type")
+	ErrInvalidEntry        = errors.New("invalid entry")
+	ErrInvalidEntryName    = errors.New("invalid entry name")
+	ErrFinalEntry          = errors.New("entry has been finalized and cannot be modified")
 	ErrCommentLine         = errors.New("comment line")
 )

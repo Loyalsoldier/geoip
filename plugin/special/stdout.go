@@ -166,7 +166,7 @@ func (s *stdout) filterAndSortList(container lib.Container) []string {
 	return list
 }
 
-func (s *stdout) generateCIDRList(entry *lib.Entry) ([]string, error) {
+func (s *stdout) generateCIDRList(entry lib.Entry) ([]string, error) {
 	entryList, err := entry.MarshalText(lib.GetIgnoreIPType(s.OnlyIPType))
 	if err != nil {
 		return nil, err

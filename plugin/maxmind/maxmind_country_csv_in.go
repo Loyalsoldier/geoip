@@ -119,7 +119,7 @@ func (g *geolite2_country_csv_in) Input(container lib.Container) (lib.Container,
 		return nil, fmt.Errorf("❌ [type %s | action %s] %w", g.Type, g.Action, err)
 	}
 
-	entries := make(map[string]*lib.Entry)
+	entries := make(map[string]lib.Entry)
 
 	if g.IPv4File != "" {
 		if err := g.process(g.IPv4File, ccMap, entries); err != nil {
@@ -203,12 +203,12 @@ func (g *geolite2_country_csv_in) getCountryCode() (map[string]string, error) {
 	return ccMap, nil
 }
 
-func (g *geolite2_country_csv_in) process(file string, ccMap map[string]string, entries map[string]*lib.Entry) error {
+func (g *geolite2_country_csv_in) process(file string, ccMap map[string]string, entries map[string]lib.Entry) error {
 	if len(ccMap) == 0 {
 		return fmt.Errorf("invalid country code data")
 	}
 	if entries == nil {
-		entries = make(map[string]*lib.Entry)
+		entries = make(map[string]lib.Entry)
 	}
 
 	var f io.ReadCloser

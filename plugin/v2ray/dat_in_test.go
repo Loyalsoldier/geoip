@@ -23,14 +23,14 @@ type mockContainer struct {
 	removeErr error
 }
 
-func (m *mockContainer) Add(entry *lib.Entry, opts ...lib.IgnoreIPOption) error {
+func (m *mockContainer) Add(entry lib.Entry, opts ...lib.IgnoreIPOption) error {
 	if m.addErr != nil {
 		return m.addErr
 	}
 	return m.Container.Add(entry, opts...)
 }
 
-func (m *mockContainer) Remove(entry *lib.Entry, rCase lib.CaseRemove, opts ...lib.IgnoreIPOption) error {
+func (m *mockContainer) Remove(entry lib.Entry, rCase lib.CaseRemove, opts ...lib.IgnoreIPOption) error {
 	if m.removeErr != nil {
 		return m.removeErr
 	}
@@ -260,7 +260,7 @@ func TestGeoIPDatIn_generateEntries(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			g := &geoip_dat_in{Want: tt.want}
-			entries := make(map[string]*lib.Entry)
+			entries := make(map[string]lib.Entry)
 			err := g.generateEntries(bytes.NewReader(tt.data(t)), entries)
 			if tt.wantErrIs != nil {
 				if !errors.Is(err, tt.wantErrIs) {
@@ -295,7 +295,7 @@ func TestGeoIPDatIn_generateEntries(t *testing.T) {
 	}
 
 	t.Run("read error", func(t *testing.T) {
-		if err := (&geoip_dat_in{}).generateEntries(errReader{}, map[string]*lib.Entry{}); err == nil {
+		if err := (&geoip_dat_in{}).generateEntries(errReader{}, map[string]lib.Entry{}); err == nil {
 			t.Fatal("expected error")
 		}
 	})

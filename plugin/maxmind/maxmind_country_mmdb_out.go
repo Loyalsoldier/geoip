@@ -194,7 +194,7 @@ func (g *geolite2_country_mmdb_out) filterAndSortList(container lib.Container) [
 	return list
 }
 
-func (g *geolite2_country_mmdb_out) marshalData(writer *mmdbwriter.Tree, entry *lib.Entry, extraInfo map[string]any) error {
+func (g *geolite2_country_mmdb_out) marshalData(writer *mmdbwriter.Tree, entry lib.Entry, extraInfo map[string]any) error {
 	entryCidr, err := entry.MarshalPrefix(lib.GetIgnoreIPType(g.OnlyIPType))
 	if err != nil {
 		return err

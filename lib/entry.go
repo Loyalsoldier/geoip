@@ -4,46 +4,133 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"reflect"
 	"strings"
 
 	"go4.org/netipx"
 )
 
-type Entry struct {
+type Entry interface {
+	GetName() string
+	GetIPv4Set() (*netipx.IPSet, error)
+	GetIPv6Set() (*netipx.IPSet, error)
+	IsFinalized() bool
+	HasIPv4Builder() bool
+	HasIPv6Builder() bool
+	SetIPv4Builder(builder *netipx.IPSetBuilder)
+	SetIPv6Builder(builder *netipx.IPSetBuilder)
+	AddPrefix(cidr any) error
+	RemovePrefix(cidr any) error
+	AddPrefixesFromEntry(e2 Entry, opts ...IgnoreIPOption) error
+	RemovePrefixesFromEntry(e2 Entry, opts ...IgnoreIPOption) error
+	MarshalIPRange(opts ...IgnoreIPOption) ([]netipx.IPRange, error)
+	MarshalPrefix(opts ...IgnoreIPOption) ([]netip.Prefix, error)
+	MarshalText(opts ...IgnoreIPOption) ([]string, error)
+}
+
+type entry struct {
 	name        string
+	isFinal     bool
 	ipv4Builder *netipx.IPSetBuilder
 	ipv6Builder *netipx.IPSetBuilder
 	ipv4Set     *netipx.IPSet
 	ipv6Set     *netipx.IPSet
 }
 
-func NewEntry(name string) *Entry {
-	return &Entry{
-		name: strings.ToUpper(strings.TrimSpace(name)),
+func NewEntry(name string) Entry {
+	return &entry{
+		name: normalizeEntryName(name),
 	}
 }
 
-func (e *Entry) GetName() string {
+func normalizeEntryName(name string) string {
+	return strings.ToUpper(strings.TrimSpace(name))
+}
+
+func isNilEntry(e Entry) bool {
+	v := reflect.ValueOf(e)
+	switch v.Kind() {
+	case reflect.Invalid:
+		return true
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.Slice:
+		return v.IsNil()
+	default:
+		return false
+	}
+}
+
+func (e *entry) GetName() string {
 	return e.name
 }
 
-func (e *Entry) hasIPv4Builder() bool {
+func (e *entry) IsFinalized() bool {
+	return e.isFinal
+}
+
+func (e *entry) HasIPv4Builder() bool {
 	return e.ipv4Builder != nil
 }
 
-func (e *Entry) hasIPv6Builder() bool {
+func (e *entry) HasIPv6Builder() bool {
 	return e.ipv6Builder != nil
 }
 
-func (e *Entry) hasIPv4Set() bool {
+func (e *entry) hasIPv4Set() bool {
 	return e.ipv4Set != nil
 }
 
-func (e *Entry) hasIPv6Set() bool {
+func (e *entry) hasIPv6Set() bool {
 	return e.ipv6Set != nil
 }
 
-func (e *Entry) GetIPv4Set() (*netipx.IPSet, error) {
+// SetIPv4Builder replaces the IPv4 builder of the entry and drops the
+// IPv4 set built from the previous builder. Setting a non-nil builder
+// on a finalized entry makes the entry modifiable again.
+func (e *entry) SetIPv4Builder(builder *netipx.IPSetBuilder) {
+	e.ipv4Builder = builder
+	e.ipv4Set = nil
+	if builder != nil {
+		e.isFinal = false
+	}
+}
+
+// SetIPv6Builder replaces the IPv6 builder of the entry and drops the
+// IPv6 set built from the previous builder. Setting a non-nil builder
+// on a finalized entry makes the entry modifiable again.
+func (e *entry) SetIPv6Builder(builder *netipx.IPSetBuilder) {
+	e.ipv6Builder = builder
+	e.ipv6Set = nil
+	if builder != nil {
+		e.isFinal = false
+	}
+}
+
+func (e *entry) buildIPSet() error {
+	if e.IsFinalized() {
+		return nil
+	}
+
+	if e.HasIPv4Builder() {
+		ipv4set, err := e.ipv4Builder.IPSet()
+		if err != nil {
+			return err
+		}
+		e.ipv4Set = ipv4set
+	}
+
+	if e.HasIPv6Builder() {
+		ipv6set, err := e.ipv6Builder.IPSet()
+		if err != nil {
+			return err
+		}
+		e.ipv6Set = ipv6set
+	}
+
+	e.isFinal = true
+	return nil
+}
+
+func (e *entry) GetIPv4Set() (*netipx.IPSet, error) {
 	if err := e.buildIPSet(); err != nil {
 		return nil, err
 	}
@@ -55,7 +142,7 @@ func (e *Entry) GetIPv4Set() (*netipx.IPSet, error) {
 	return nil, fmt.Errorf("entry %s has no ipv4 set", e.GetName())
 }
 
-func (e *Entry) GetIPv6Set() (*netipx.IPSet, error) {
+func (e *entry) GetIPv6Set() (*netipx.IPSet, error) {
 	if err := e.buildIPSet(); err != nil {
 		return nil, err
 	}
@@ -67,65 +154,7 @@ func (e *Entry) GetIPv6Set() (*netipx.IPSet, error) {
 	return nil, fmt.Errorf("entry %s has no ipv6 set", e.GetName())
 }
 
-func (e *Entry) getPrefixFromIP(src net.IP) (*netip.Prefix, IPType, error) {
-	ip, ok := netip.AddrFromSlice(src)
-	if !ok {
-		return nil, "", ErrInvalidIP
-	}
-
-	ip = ip.Unmap()
-	switch {
-	case ip.Is4():
-		prefix := netip.PrefixFrom(ip, 32)
-		return &prefix, IPv4, nil
-
-	case ip.Is6():
-		prefix := netip.PrefixFrom(ip, 128)
-		return &prefix, IPv6, nil
-
-	default:
-		return nil, "", ErrInvalidIP
-	}
-}
-
-func (e *Entry) getPrefixFromIPNet(src net.IPNet) (*netip.Prefix, IPType, error) {
-	ip, ok := netip.AddrFromSlice(src.IP)
-	if !ok {
-		return nil, "", ErrInvalidIPNet
-	}
-
-	ones, bits := src.Mask.Size()
-	switch {
-	case bits == 32 && ip.Unmap().Is4():
-		prefix, err := ip.Unmap().Prefix(ones)
-		if err != nil {
-			return nil, "", ErrInvalidPrefix
-		}
-		return &prefix, IPv4, nil
-
-	case bits == 128 && ip.Is4In6():
-		if ones < 96 {
-			return nil, "", ErrInvalidPrefix
-		}
-		prefix, err := ip.Unmap().Prefix(ones - 96)
-		if err != nil {
-			return nil, "", ErrInvalidPrefix
-		}
-		return &prefix, IPv4, nil
-
-	case bits == 128 && ip.Is6():
-		prefix, err := ip.Prefix(ones)
-		if err != nil {
-			return nil, "", ErrInvalidPrefix
-		}
-		return &prefix, IPv6, nil
-
-	default:
-		return nil, "", ErrInvalidIPNet
-	}
-}
-
-func (e *Entry) getPrefixFromAddr(src netip.Addr) (*netip.Prefix, IPType, error) {
+func (e *entry) getPrefixFromAddr(src netip.Addr) (*netip.Prefix, IPType, error) {
 	src = src.Unmap()
 	switch {
 	case src.Is4():
@@ -141,7 +170,44 @@ func (e *Entry) getPrefixFromAddr(src netip.Addr) (*netip.Prefix, IPType, error)
 	}
 }
 
-func (e *Entry) getPrefixFromPrefix(src netip.Prefix) (*netip.Prefix, IPType, error) {
+func (e *entry) getPrefixFromIP(src net.IP) (*netip.Prefix, IPType, error) {
+	ip, ok := netip.AddrFromSlice(src)
+	if !ok {
+		return nil, "", ErrInvalidIP
+	}
+
+	return e.getPrefixFromAddr(ip)
+}
+
+func (e *entry) getPrefixFromIPNet(src net.IPNet) (*netip.Prefix, IPType, error) {
+	ip, ok := netip.AddrFromSlice(src.IP)
+	if !ok {
+		return nil, "", ErrInvalidIPNet
+	}
+
+	ones, bits := src.Mask.Size()
+	switch {
+	case bits == 32 && ip.Unmap().Is4():
+		prefix := netip.PrefixFrom(ip.Unmap(), ones).Masked()
+		return &prefix, IPv4, nil
+
+	case bits == 128 && ip.Is4In6():
+		if ones < 96 {
+			return nil, "", ErrInvalidPrefix
+		}
+		prefix := netip.PrefixFrom(ip.Unmap(), ones-96).Masked()
+		return &prefix, IPv4, nil
+
+	case bits == 128 && ip.Is6():
+		prefix := netip.PrefixFrom(ip, ones).Masked()
+		return &prefix, IPv6, nil
+
+	default:
+		return nil, "", ErrInvalidIPNet
+	}
+}
+
+func (e *entry) getPrefixFromPrefix(src netip.Prefix) (*netip.Prefix, IPType, error) {
 	ip := src.Addr()
 	switch {
 	case ip.Is4():
@@ -157,10 +223,7 @@ func (e *Entry) getPrefixFromPrefix(src netip.Prefix) (*netip.Prefix, IPType, er
 		if bits < 96 {
 			return nil, "", ErrInvalidPrefix
 		}
-		prefix, err := ip.Prefix(bits - 96)
-		if err != nil {
-			return nil, "", ErrInvalidPrefix
-		}
+		prefix := netip.PrefixFrom(ip, bits-96).Masked()
 		return &prefix, IPv4, nil
 
 	case ip.Is6():
@@ -175,7 +238,7 @@ func (e *Entry) getPrefixFromPrefix(src netip.Prefix) (*netip.Prefix, IPType, er
 	}
 }
 
-func (e *Entry) getPrefixFromString(src string) (*netip.Prefix, IPType, error) {
+func (e *entry) getPrefixFromString(src string) (*netip.Prefix, IPType, error) {
 	src, _, _ = strings.Cut(src, "#")
 	src, _, _ = strings.Cut(src, "//")
 	src, _, _ = strings.Cut(src, "/*")
@@ -184,28 +247,25 @@ func (e *Entry) getPrefixFromString(src string) (*netip.Prefix, IPType, error) {
 		return nil, "", ErrCommentLine
 	}
 
-	switch strings.Contains(src, "/") {
-	case true: // src is CIDR notation
+	if strings.Contains(src, "/") { // src is CIDR notation
 		prefix, err := netip.ParsePrefix(src)
 		if err != nil {
 			return nil, "", ErrInvalidCIDR
 		}
 
 		return e.getPrefixFromPrefix(prefix)
-
-	case false: // src is IP address
-		ip, err := netip.ParseAddr(src)
-		if err != nil {
-			return nil, "", ErrInvalidIP
-		}
-
-		return e.getPrefixFromAddr(ip)
 	}
 
-	return nil, "", ErrInvalidIPType
+	// src is IP address
+	ip, err := netip.ParseAddr(src)
+	if err != nil {
+		return nil, "", ErrInvalidIP
+	}
+
+	return e.getPrefixFromAddr(ip)
 }
 
-func (e *Entry) processPrefix(src any) (*netip.Prefix, IPType, error) {
+func (e *entry) processPrefix(src any) (*netip.Prefix, IPType, error) {
 	switch src := src.(type) {
 	case net.IP:
 		return e.getPrefixFromIP(src)
@@ -257,95 +317,99 @@ func (e *Entry) processPrefix(src any) (*netip.Prefix, IPType, error) {
 	}
 }
 
-func (e *Entry) add(prefix *netip.Prefix, ipType IPType) error {
+func (e *entry) AddPrefix(cidr any) error {
+	if e.IsFinalized() {
+		return ErrFinalEntry
+	}
+
+	prefix, ipType, err := e.processPrefix(cidr)
+	if err == ErrCommentLine {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
 	switch ipType {
 	case IPv4:
-		if !e.hasIPv4Builder() {
+		if !e.HasIPv4Builder() {
 			e.ipv4Builder = new(netipx.IPSetBuilder)
 		}
 		e.ipv4Builder.AddPrefix(*prefix)
-		e.ipv4Set = nil
+
 	case IPv6:
-		if !e.hasIPv6Builder() {
+		if !e.HasIPv6Builder() {
 			e.ipv6Builder = new(netipx.IPSetBuilder)
 		}
 		e.ipv6Builder.AddPrefix(*prefix)
-		e.ipv6Set = nil
-	default:
-		return ErrInvalidIPType
 	}
 
 	return nil
 }
 
-func (e *Entry) remove(prefix *netip.Prefix, ipType IPType) error {
+func (e *entry) RemovePrefix(cidr any) error {
+	if e.IsFinalized() {
+		return ErrFinalEntry
+	}
+
+	prefix, ipType, err := e.processPrefix(cidr)
+	if err == ErrCommentLine {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
 	switch ipType {
 	case IPv4:
-		if e.hasIPv4Builder() {
+		if e.HasIPv4Builder() {
 			e.ipv4Builder.RemovePrefix(*prefix)
-			e.ipv4Set = nil
 		}
+
 	case IPv6:
-		if e.hasIPv6Builder() {
+		if e.HasIPv6Builder() {
 			e.ipv6Builder.RemovePrefix(*prefix)
-			e.ipv6Set = nil
 		}
-	default:
-		return ErrInvalidIPType
 	}
 
 	return nil
 }
 
-func (e *Entry) AddPrefix(cidr any) error {
-	prefix, ipType, err := e.processPrefix(cidr)
-	if err == ErrCommentLine {
-		return nil
+func (e *entry) addIPv4Set(ipv4set *netipx.IPSet) {
+	if ipv4set == nil {
+		return
 	}
-	if err != nil {
-		return err
+	if !e.HasIPv4Builder() {
+		e.ipv4Builder = new(netipx.IPSetBuilder)
 	}
-	if err := e.add(prefix, ipType); err != nil {
-		return err
-	}
-	return nil
+	e.ipv4Builder.AddSet(ipv4set)
 }
 
-func (e *Entry) RemovePrefix(cidr string) error {
-	prefix, ipType, err := e.processPrefix(cidr)
-	if err == ErrCommentLine {
-		return nil
+func (e *entry) addIPv6Set(ipv6set *netipx.IPSet) {
+	if ipv6set == nil {
+		return
 	}
-	if err != nil {
-		return err
+	if !e.HasIPv6Builder() {
+		e.ipv6Builder = new(netipx.IPSetBuilder)
 	}
-	if err := e.remove(prefix, ipType); err != nil {
-		return err
-	}
-	return nil
+	e.ipv6Builder.AddSet(ipv6set)
 }
 
-func (e *Entry) buildIPSet() error {
-	if e.hasIPv4Builder() && !e.hasIPv4Set() {
-		ipv4set, err := e.ipv4Builder.IPSet()
-		if err != nil {
-			return err
-		}
-		e.ipv4Set = ipv4set
+func (e *entry) removeIPv4Set(ipv4set *netipx.IPSet) {
+	if ipv4set == nil || !e.HasIPv4Builder() {
+		return
 	}
-
-	if e.hasIPv6Builder() && !e.hasIPv6Set() {
-		ipv6set, err := e.ipv6Builder.IPSet()
-		if err != nil {
-			return err
-		}
-		e.ipv6Set = ipv6set
-	}
-
-	return nil
+	e.ipv4Builder.RemoveSet(ipv4set)
 }
 
-func (e *Entry) getDisabledIPTypes(opts ...IgnoreIPOption) (disableIPv4, disableIPv6 bool) {
+func (e *entry) removeIPv6Set(ipv6set *netipx.IPSet) {
+	if ipv6set == nil || !e.HasIPv6Builder() {
+		return
+	}
+	e.ipv6Builder.RemoveSet(ipv6set)
+}
+
+func (e *entry) getDisabledIPTypes(opts ...IgnoreIPOption) (disableIPv4, disableIPv6 bool) {
 	var ignoreIPType IPType
 	for _, opt := range opts {
 		if opt != nil {
@@ -363,7 +427,117 @@ func (e *Entry) getDisabledIPTypes(opts ...IgnoreIPOption) (disableIPv4, disable
 	return
 }
 
-func (e *Entry) MarshalPrefix(opts ...IgnoreIPOption) ([]netip.Prefix, error) {
+// checkEntry reports whether the prefixes of e2 can be merged into
+// or removed from the entry.
+func (e *entry) checkEntry(e2 Entry) error {
+	if e.IsFinalized() {
+		return ErrFinalEntry
+	}
+	if isNilEntry(e2) {
+		return ErrInvalidEntry
+	}
+
+	name1 := normalizeEntryName(e.GetName())
+	name2 := normalizeEntryName(e2.GetName())
+	if name1 == "" || name2 == "" {
+		return ErrInvalidEntryName
+	}
+	if name1 != name2 {
+		return fmt.Errorf("entry name mismatch, expected `%s`, got `%s`", name1, name2)
+	}
+
+	return nil
+}
+
+// getIPSetsFromEntry reads the IP sets of e2. If e2 wraps or otherwise
+// aliases the entry, reading its sets finalizes the entry; in that case the
+// finalization is undone and aliased is reported as true.
+func (e *entry) getIPSetsFromEntry(e2 Entry, opts ...IgnoreIPOption) (ipv4set, ipv6set *netipx.IPSet, aliased bool, err error) {
+	defer func() {
+		if e.isFinal {
+			aliased = true
+			e.isFinal = false
+			e.ipv4Set = nil
+			e.ipv6Set = nil
+		}
+	}()
+
+	disableIPv4, disableIPv6 := e.getDisabledIPTypes(opts...)
+
+	if !disableIPv4 && e2.HasIPv4Builder() {
+		ipv4set, err = e2.GetIPv4Set()
+		if err != nil {
+			return nil, nil, false, err
+		}
+	}
+	if !disableIPv6 && e2.HasIPv6Builder() {
+		ipv6set, err = e2.GetIPv6Set()
+		if err != nil {
+			return nil, nil, false, err
+		}
+	}
+
+	return ipv4set, ipv6set, false, nil
+}
+
+func (e *entry) AddPrefixesFromEntry(e2 Entry, opts ...IgnoreIPOption) error {
+	if err := e.checkEntry(e2); err != nil {
+		return err
+	}
+
+	// Adding an entry to itself changes nothing, and must not finalize it.
+	if e2 == Entry(e) {
+		return nil
+	}
+
+	ipv4set, ipv6set, aliased, err := e.getIPSetsFromEntry(e2, opts...)
+	if err != nil || aliased {
+		return err
+	}
+
+	e.addIPv4Set(ipv4set)
+	e.addIPv6Set(ipv6set)
+	return nil
+}
+
+func (e *entry) RemovePrefixesFromEntry(e2 Entry, opts ...IgnoreIPOption) error {
+	if err := e.checkEntry(e2); err != nil {
+		return err
+	}
+
+	// Removing an entry from itself empties it, and must not finalize it.
+	if e2 == Entry(e) {
+		disableIPv4, disableIPv6 := e.getDisabledIPTypes(opts...)
+		if !disableIPv4 {
+			e.SetIPv4Builder(nil)
+		}
+		if !disableIPv6 {
+			e.SetIPv6Builder(nil)
+		}
+		return nil
+	}
+
+	ipv4set, ipv6set, aliased, err := e.getIPSetsFromEntry(e2, opts...)
+	if err != nil {
+		return err
+	}
+
+	if aliased {
+		if ipv4set != nil {
+			e.SetIPv4Builder(nil)
+		}
+		if ipv6set != nil {
+			e.SetIPv6Builder(nil)
+		}
+		return nil
+	}
+
+	e.removeIPv4Set(ipv4set)
+	e.removeIPv6Set(ipv6set)
+	return nil
+}
+
+func (e *entry) MarshalPrefix(opts ...IgnoreIPOption) ([]netip.Prefix, error) {
 	disableIPv4, disableIPv6 := e.getDisabledIPTypes(opts...)
 
 	if err := e.buildIPSet(); err != nil {
@@ -389,7 +563,7 @@ func (e *Entry) MarshalPrefix(opts ...IgnoreIPOption) ([]netip.Prefix, error) {
 	return nil, fmt.Errorf("entry %s has no prefix", e.GetName())
 }
 
-func (e *Entry) MarshalIPRange(opts ...IgnoreIPOption) ([]netipx.IPRange, error) {
+func (e *entry) MarshalIPRange(opts ...IgnoreIPOption) ([]netipx.IPRange, error) {
 	disableIPv4, disableIPv6 := e.getDisabledIPTypes(opts...)
 
 	if err := e.buildIPSet(); err != nil {
@@ -412,10 +586,10 @@ func (e *Entry) MarshalIPRange(opts ...IgnoreIPOption) ([]netipx.IPRange, error)
 		return ipranges, nil
 	}
 
-	return nil, fmt.Errorf("entry %s has no prefix", e.GetName())
+	return nil, fmt.Errorf("entry %s has no IP range", e.GetName())
 }
 
-func (e *Entry) MarshalText(opts ...IgnoreIPOption) ([]string, error) {
+func (e *entry) MarshalText(opts ...IgnoreIPOption) ([]string, error) {
 	prefixes, err := e.MarshalPrefix(opts...)
 	if err != nil {
 		return nil, err
@@ -426,9 +600,5 @@ func (e *Entry) MarshalText(opts ...IgnoreIPOption) ([]string, error) {
 		cidrList = append(cidrList, prefix.String())
 	}
 
-	if len(cidrList) > 0 {
-		return cidrList, nil
-	}
-
-	return nil, fmt.Errorf("entry %s has no prefix", e.GetName())
+	return cidrList, nil
 }

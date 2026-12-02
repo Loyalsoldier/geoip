@@ -1,13 +1,14 @@
 package lib
 
 import (
+	"reflect"
 	"sort"
 	"testing"
 )
 
-func newEntryWith(t *testing.T, name string, prefixes ...string) *Entry {
+func newEntryWith(t *testing.T, name string, prefixes ...string) *entry {
 	t.Helper()
-	e := NewEntry(name)
+	e := newTestEntry(name)
 	for _, p := range prefixes {
 		if err := e.AddPrefix(p); err != nil {
 			t.Fatalf("AddPrefix(%q): %v", p, err)
@@ -100,8 +101,6 @@ func TestContainerAdd(t *testing.T) {
 			c := NewContainer()
 			if tt.existing != nil {
 				existing := newEntryWith(t, "test", tt.existing...)
-				// Cache sets to verify they get invalidated on merge.
-				_, _ = existing.MarshalText()
 				if err := c.Add(existing); err != nil {
 					t.Fatal(err)
 				}
@@ -117,21 +116,106 @@ func TestContainerAdd(t *testing.T) {
 	}
 }
 
+func TestContainerInvalidEntry(t *testing.T) {
+	c := NewContainer()
+	var typedNil *embeddedEntry
+	assertErr(t, c.Add(nil), ErrInvalidEntry, true)
+	assertErr(t, c.Add(typedNil), ErrInvalidEntry, true)
+	assertErr(t, c.Add(NewEntry(" ")), ErrInvalidEntryName, true)
+	assertErr(t, c.Remove(nil, CaseRemoveEntry), ErrInvalidEntry, true)
+	assertErr(t, c.Remove(typedNil, CaseRemoveEntry), ErrInvalidEntry, true)
+	assertErr(t, c.Remove(NewEntry(""), CaseRemoveEntry), ErrInvalidEntryName, true)
+	if c.Len() != 0 {
+		t.Fatalf("Len() = %d, want 0", c.Len())
+	}
+}
+
+func TestContainerFinalizedEntry(t *testing.T) {
+	newContainerWithFinalEntry := func(t *testing.T) Container {
+		c := NewContainer()
+		if err := c.Add(newEntryWith(t, "test", "192.168.0.0/23", "2001:db8::/32")); err != nil {
+			t.Fatal(err)
+		}
+		// Marshaling builds the IP sets and finalizes the entry.
+		assertStrings(t, entryText(t, c, "test"), []string{"192.168.0.0/23", "2001:db8::/32"})
+		return c
+	}
+
+	t.Run("add", func(t *testing.T) {
+		c := newContainerWithFinalEntry(t)
+		assertErr(t, c.Add(newEntryWith(t, "test", "10.0.0.0/8")), ErrFinalEntry, true)
+		assertStrings(t, entryText(t, c, "test"), []string{"192.168.0.0/23", "2001:db8::/32"})
+	})
+	t.Run("remove prefix", func(t *testing.T) {
+		c := newContainerWithFinalEntry(t)
+		assertErr(t, c.Remove(newEntryWith(t, "test", "192.168.1.0/24"), CaseRemovePrefix), ErrFinalEntry, true)
+		assertStrings(t, entryText(t, c, "test"), []string{"192.168.0.0/23", "2001:db8::/32"})
+	})
+	t.Run("remove entry ignore ipv4", func(t *testing.T) {
+		c := newContainerWithFinalEntry(t)
+		if err := c.Remove(NewEntry("test"), CaseRemoveEntry, IgnoreIPv4); err != nil {
+			t.Fatal(err)
+		}
+		assertStrings(t, entryText(t, c, "test"), []string{"192.168.0.0/23"})
+	})
+	t.Run("remove entry ignore ipv6", func(t *testing.T) {
+		c := newContainerWithFinalEntry(t)
+		if err := c.Remove(NewEntry("test"), CaseRemoveEntry, IgnoreIPv6); err != nil {
+			t.Fatal(err)
+		}
+		assertStrings(t, entryText(t, c, "test"), []string{"2001:db8::/32"})
+	})
+	t.Run("remove entry", func(t *testing.T) {
+		c := newContainerWithFinalEntry(t)
+		if err := c.Remove(NewEntry("test"), CaseRemoveEntry); err != nil {
+			t.Fatal(err)
+		}
+		if c.Len() != 0 {
+			t.Fatal("entry should be removed")
+		}
+	})
+	t.Run("add finalized new entry with ignore option", func(t *testing.T) {
+		e := newEntryWith(t, "test", "192.168.0.0/23", "2001:db8::/32")
+		if _, err := e.MarshalText(); err != nil {
+			t.Fatal(err)
+		}
+		c := NewContainer()
+		if err := c.Add(e, IgnoreIPv4); err != nil {
+			t.Fatal(err)
+		}
+		assertStrings(t, entryText(t, c, "test"), []string{"2001:db8::/32"})
+	})
+	t.Run("remove entry of only ignored type left", func(t *testing.T) {
+		c := NewContainer()
+		_ = c.Add(newEntryWith(t, "v4", "1.1.1.1"))
+		_ = c.Add(newEntryWith(t, "v6", "2001:db8::1"))
+		if err := c.Remove(NewEntry("v6"), CaseRemoveEntry, IgnoreIPv4); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Remove(NewEntry("v4"), CaseRemoveEntry, IgnoreIPv6); err != nil {
+			t.Fatal(err)
+		}
+		if c.Len() != 0 {
+			t.Fatalf("Len() = %d, want 0", c.Len())
+		}
+	})
+}
+
 func TestContainerAddBrokenBuilder(t *testing.T) {
 	tests := []struct {
 		name  string
-		setup func(*Entry)
+		setup func(*entry)
 	}{
-		{"ipv4", func(e *Entry) { e.ipv4Builder = brokenBuilder() }},
-		{"ipv6", func(e *Entry) { e.ipv6Builder = brokenBuilder() }},
+		{"ipv4", func(e *entry) { e.ipv4Builder = brokenBuilder() }},
+		{"ipv6", func(e *entry) { e.ipv6Builder = brokenBuilder() }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := NewContainer()
 			_ = c.Add(newEntryWith(t, "x", "1.1.1.1"))
 			// IPSetBuilder errors are consumed by IPSet(), so use fresh entries.
-			bad := func() *Entry {
-				e := NewEntry("x")
+			bad := func() *entry {
+				e := newTestEntry("x")
 				tt.setup(e)
 				return e
 			}
@@ -164,9 +248,9 @@ func TestContainerRemove(t *testing.T) {
 		{name: "prefix with nil option", existing: base, removing: []string{"192.168.1.0/24"}, rCase: CaseRemovePrefix, opts: []IgnoreIPOption{nil}, want: []string{"192.168.0.0/24", "2001:db8::/32"}},
 		{name: "prefix ignore ipv4", existing: base, removing: []string{"192.168.1.0/24", "2001:db8:8000::/33"}, rCase: CaseRemovePrefix, opts: []IgnoreIPOption{IgnoreIPv4}, want: []string{"192.168.0.0/23", "2001:db8::/33"}},
 		{name: "prefix ignore ipv6", existing: base, removing: []string{"::ffff:192.168.1.0/120", "2001:db8:8000::/33"}, rCase: CaseRemovePrefix, opts: []IgnoreIPOption{IgnoreIPv6}, want: []string{"192.168.0.0/24", "2001:db8::/32"}},
-		{name: "prefix on entry missing builders", existing: []string{}, removing: []string{"1.1.1.1", "2001:db8::1"}, rCase: CaseRemovePrefix, want: []string{}},
-		{name: "prefix ignore ipv4 missing builder", existing: []string{}, removing: []string{"2001:db8::1"}, rCase: CaseRemovePrefix, opts: []IgnoreIPOption{IgnoreIPv4}, want: []string{}},
-		{name: "prefix ignore ipv6 missing builder", existing: []string{}, removing: []string{"1.1.1.1"}, rCase: CaseRemovePrefix, opts: []IgnoreIPOption{IgnoreIPv6}, want: []string{}},
+		{name: "prefix on entry missing builders", existing: []string{}, removing: []string{"1.1.1.1", "2001:db8::1"}, rCase: CaseRemovePrefix, wantErr: true},
+		{name: "prefix ignore ipv4 missing builder", existing: []string{}, removing: []string{"2001:db8::1"}, rCase: CaseRemovePrefix, opts: []IgnoreIPOption{IgnoreIPv4}, wantErr: true},
+		{name: "prefix ignore ipv6 missing builder", existing: []string{}, removing: []string{"1.1.1.1"}, rCase: CaseRemovePrefix, opts: []IgnoreIPOption{IgnoreIPv6}, wantErr: true},
 		{name: "prefix empty removing entry", existing: base, removing: []string{}, rCase: CaseRemovePrefix, want: []string{"192.168.0.0/23", "2001:db8::/32"}},
 		{name: "entry", existing: base, rCase: CaseRemoveEntry, wantGone: true},
 		{name: "entry ignore ipv4", existing: base, rCase: CaseRemoveEntry, opts: []IgnoreIPOption{IgnoreIPv4}, want: []string{"192.168.0.0/23"}},
@@ -178,7 +262,6 @@ func TestContainerRemove(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := NewContainer()
 			existing := newEntryWith(t, "test", tt.existing...)
-			_, _ = existing.MarshalText()
 			if err := c.Add(existing); err != nil {
 				t.Fatal(err)
 			}
@@ -208,7 +291,7 @@ func TestContainerLookup(t *testing.T) {
 	_ = c.Add(newEntryWith(t, "cn", "192.168.0.0/23", "2001:db8::/32"))
 	_ = c.Add(newEntryWith(t, "us", "192.168.0.0/24", "10.0.0.0/8"))
 	_ = c.Add(newEntryWith(t, "v6only", "2001:db8::/48"))
-	_ = c.Add(NewEntry("empty"))
+	_ = c.Add(newTestEntry("empty"))
 
 	tests := []struct {
 		name       string
@@ -257,16 +340,16 @@ func TestContainerLookup(t *testing.T) {
 func TestContainerLookupBrokenBuilder(t *testing.T) {
 	tests := []struct {
 		name  string
-		setup func(*Entry)
+		setup func(*entry)
 		query string
 	}{
-		{"ipv4", func(e *Entry) { e.ipv4Builder = brokenBuilder() }, "1.1.1.1"},
-		{"ipv6", func(e *Entry) { e.ipv6Builder = brokenBuilder() }, "2001:db8::/64"},
+		{"ipv4", func(e *entry) { e.ipv4Builder = brokenBuilder() }, "1.1.1.1"},
+		{"ipv6", func(e *entry) { e.ipv6Builder = brokenBuilder() }, "2001:db8::/64"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := NewContainer()
-			e := NewEntry("bad")
+			e := newTestEntry("bad")
 			tt.setup(e)
 			_ = c.Add(e)
 			got, found, err := c.Lookup(tt.query)
@@ -274,5 +357,133 @@ func TestContainerLookupBrokenBuilder(t *testing.T) {
 				t.Fatalf("expected error, got %v %v %v", got, found, err)
 			}
 		})
+	}
+}
+
+func TestContainerAddRemoveSameEntry(t *testing.T) {
+	c := NewContainer()
+	e := newEntryWith(t, "test", "192.168.0.0/24", "2001:db8::/32")
+	if err := c.Add(e); err != nil {
+		t.Fatal(err)
+	}
+
+	// Adding the stored entry again must neither fail nor finalize it.
+	if err := c.Add(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Add(newEntryWith(t, "test", "192.168.1.0/24")); err != nil {
+		t.Fatal(err)
+	}
+	assertStrings(t, entryText(t, c, "test"), []string{"192.168.0.0/23", "2001:db8::/32"})
+
+	c = NewContainer()
+	e = newEntryWith(t, "test", "192.168.0.0/24", "2001:db8::/32")
+	_ = c.Add(e)
+	if err := c.Remove(e, CaseRemovePrefix, IgnoreIPv4); err != nil {
+		t.Fatal(err)
+	}
+	assertStrings(t, entryText(t, c, "test"), []string{"192.168.0.0/24"})
+
+	c = NewContainer()
+	e = newEntryWith(t, "test", "192.168.0.0/24", "2001:db8::/32")
+	_ = c.Add(e)
+	if err := c.Remove(e, CaseRemovePrefix); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := c.GetEntry("test"); ok || c.Len() != 0 {
+		t.Fatal("emptied entry should be removed")
+	}
+}
+
+// rawNameEntry exposes a non-canonical name to check that Container normalizes it.
+type rawNameEntry struct {
+	*entry
+	raw string
+}
+
+func (r rawNameEntry) GetName() string { return r.raw }
+
+func TestContainerNormalizesCustomEntryName(t *testing.T) {
+	c := NewContainer()
+	if err := c.Add(rawNameEntry{newEntryWith(t, "cn", "1.1.1.0/24"), " cn "}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := c.GetEntry("CN"); !ok {
+		t.Fatal("entry should be reachable by its canonical name")
+	}
+	if err := c.Add(rawNameEntry{newEntryWith(t, "cn", "1.1.2.0/24"), "cn"}); err != nil {
+		t.Fatal(err)
+	}
+	if c.Len() != 1 {
+		t.Fatalf("Len() = %d, want 1", c.Len())
+	}
+	if err := c.Remove(rawNameEntry{newEntryWith(t, "cn"), "Cn"}, CaseRemoveEntry); err != nil {
+		t.Fatal(err)
+	}
+	if c.Len() != 0 {
+		t.Fatal("entry should be removed")
+	}
+}
+
+func TestContainerReAddWrappedEntry(t *testing.T) {
+	c := NewContainer()
+	w := rawNameEntry{newEntryWith(t, "cn", "1.1.1.0/24"), "cn"}
+	for i := 0; i < 2; i++ {
+		if err := c.Add(w); err != nil {
+			t.Fatalf("Add #%d: %v", i+1, err)
+		}
+	}
+	if w.IsFinalized() {
+		t.Fatal("re-adding a wrapped entry should not finalize it")
+	}
+	if err := c.Add(newEntryWith(t, "cn", "2.2.2.0/24")); err != nil {
+		t.Fatalf("merge after re-add: %v", err)
+	}
+	got := entryText(t, c, "CN")
+	want := []string{"1.1.1.0/24", "2.2.2.0/24"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestContainerRemoveWrappedEntryFromItself(t *testing.T) {
+	c := NewContainer()
+	w := rawNameEntry{newEntryWith(t, "cn", "1.1.1.0/24", "2001:db8::/32"), "cn"}
+	if err := c.Add(w); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Remove(w, CaseRemovePrefix, IgnoreIPv6); err != nil {
+		t.Fatal(err)
+	}
+	if w.IsFinalized() {
+		t.Fatal("removing a wrapped entry from itself should not finalize it")
+	}
+	if got, want := entryText(t, c, "CN"), []string{"2001:db8::/32"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if _, found, err := c.Lookup("1.1.1.1"); err != nil || found {
+		t.Fatalf("removed IPv4 prefix should not be found, found=%v err=%v", found, err)
+	}
+
+	c = NewContainer()
+	w = rawNameEntry{newEntryWith(t, "cn", "1.1.1.0/24", "2001:db8::/32"), "cn"}
+	if err := c.Add(w); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Remove(w, CaseRemovePrefix); err != nil {
+		t.Fatal(err)
+	}
+	if c.Len() != 0 {
+		t.Fatal("entry emptied by self-removal should be deleted")
+	}
+}
+
+func TestContainerAddEmptyEntry(t *testing.T) {
+	c := NewContainer()
+	if err := c.Add(newEntryWith(t, "test", "1.1.1.1"), IgnoreIPv4); err != nil {
+		t.Fatal(err)
+	}
+	if c.Len() != 0 {
+		t.Fatal("entry left empty by ignore option should not be stored")
 	}
 }
