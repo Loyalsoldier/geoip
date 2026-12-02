@@ -386,7 +386,7 @@ func TestEntrySetBuilder(t *testing.T) {
 			}
 			tt.set(e)
 			if e.IsFinalized() != tt.wantFinal {
-				t.Fatalf("isFinalized() = %v, want %v", e.IsFinalized(), tt.wantFinal)
+				t.Fatalf("IsFinalized() = %v, want %v", e.IsFinalized(), tt.wantFinal)
 			}
 			got, err := e.MarshalText()
 			if err != nil {

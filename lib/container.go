@@ -36,7 +36,7 @@ func (c *container) GetEntry(name string) (Entry, bool) {
 		return nil, false
 	}
 
-	name = strings.ToUpper(strings.TrimSpace(name))
+	name = normalizeEntryName(name)
 	if name == "" {
 		return nil, false
 	}
@@ -201,7 +201,7 @@ func (c *container) Lookup(ipOrCidr string, searchList ...string) ([]string, boo
 func (c *container) lookup(addrOrPrefix any, iptype IPType, searchList ...string) ([]string, bool, error) {
 	searchMap := make(map[string]bool)
 	for _, name := range searchList {
-		if name = strings.ToUpper(strings.TrimSpace(name)); name != "" {
+		if name = normalizeEntryName(name); name != "" {
 			searchMap[name] = true
 		}
 	}

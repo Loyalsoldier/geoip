@@ -124,7 +124,7 @@ func TestContainerInvalidEntry(t *testing.T) {
 	assertErr(t, c.Add(NewEntry(" ")), ErrInvalidEntryName, true)
 	assertErr(t, c.Remove(nil, CaseRemoveEntry), ErrInvalidEntry, true)
 	assertErr(t, c.Remove(typedNil, CaseRemoveEntry), ErrInvalidEntry, true)
-	assertErr(t, c.Remove(NewEntry(""), CaseRemoveEntry), nil, true)
+	assertErr(t, c.Remove(NewEntry(""), CaseRemoveEntry), ErrInvalidEntryName, true)
 	if c.Len() != 0 {
 		t.Fatalf("Len() = %d, want 0", c.Len())
 	}
