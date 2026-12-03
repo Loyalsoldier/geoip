@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+
 	"github.com/Loyalsoldier/geoip/lib"
 	"github.com/spf13/cobra"
 )
@@ -15,7 +17,7 @@ var listCmd = &cobra.Command{
 	Short:   "List all available input and output formats",
 	Run: func(cmd *cobra.Command, args []string) {
 		lib.ListInputConverter()
-		println()
+		fmt.Println()
 		lib.ListOutputConverter()
 	},
 }

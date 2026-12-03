@@ -11,7 +11,7 @@ import (
 )
 
 /*
-The types in this file extend the type `typeMaxmindMMDBIn`,
+The types in this file extend the type `geolite2_country_mmdb_in`,
 which make it possible to support more formats for the project.
 */
 
