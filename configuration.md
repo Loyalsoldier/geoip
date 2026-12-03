@@ -213,7 +213,7 @@
 ```jsonc
 {
   "type": "dbipCountryMMDB",
-  "action": "remove",                    // 添加 IP 地址
+  "action": "remove",                    // 移除 IP 地址
   "args": {
     "uri": "https://example.com/my.mmdb",
     "wantedList": ["cn", "us", "jp"],    // 只移除名为 cn、us、jp 这三个类别的 IPv4 地址
@@ -265,7 +265,7 @@
 ```jsonc
 {
   "type": "ipinfoCountryMMDB",
-  "action": "remove",                    // 添加 IP 地址
+  "action": "remove",                    // 移除 IP 地址
   "args": {
     "uri": "https://example.com/my.mmdb",
     "wantedList": ["cn", "us", "jp"],    // 只移除名为 cn、us、jp 这三个类别的 IPv4 地址
@@ -512,7 +512,7 @@
 ```jsonc
 {
   "type": "maxmindMMDB",
-  "action": "remove",                    // 添加 IP 地址
+  "action": "remove",                    // 移除 IP 地址
   "args": {
     "uri": "https://example.com/my.mmdb",
     "wantedList": ["cn", "us", "jp"],    // 只移除名为 cn、us、jp 这三个类别的 IPv4 地址
@@ -1083,7 +1083,7 @@
   "args": {
     "outputName": "Country.mmdb",      // 输出文件名为 Country.mmdb
     "overwriteList": ["cn", "google"], // 确保 cn、google 类别最后写入，且 google 比 cn 后写入
-    "onlyIPType": "ipv4"               // 只输出 cn、private 类别的 IPv4 地址
+    "onlyIPType": "ipv4"               // 只输出 IPv4 地址
   }
 }
 ```
@@ -1144,7 +1144,7 @@
 >
 > `wantedList`、`overwriteList`、`excludedList` 三者中，`excludedList` 优先级最高。即：若设置了选项 `excludedList`，最终不会输出存在于 `excludedList` 中的列表。
 
-> 由于本项目软件架构的限制，默认输出的 MMDB 格式文件只包含基本信息（`country` 字段，即国家/地区两位英文字母代号），不包含其他额外信息（如 IP 或 CIDR 所属的国家/地区多语种名称、所属大洲及大洲多语种名称等）。为了跟官方提供的 MMDB 格式文件保持同样丰富的信息（字段），可通过配置选项 `sourceMMDBURI` 来指定 IPInfo 官方 country MMDB 格式文件路径，为本项目生成的 MMDB 格式文件补全缺失的额外信息。
+> 由于本项目软件架构的限制，默认输出的 MMDB 格式文件只包含基本信息（`country_code` 字段，即国家/地区两位英文字母代号），不包含其他额外信息（如 IP 或 CIDR 所属的国家/地区多语种名称、所属大洲及大洲多语种名称等）。为了跟官方提供的 MMDB 格式文件保持同样丰富的信息（字段），可通过配置选项 `sourceMMDBURI` 来指定 IPInfo 官方 country MMDB 格式文件路径，为本项目生成的 MMDB 格式文件补全缺失的额外信息。
 >
 > 只能补全国家/地区类别的额外信息。新增类别不属于国家/地区类别，不存在于 IPInfo 官方 country MMDB 格式文件中，无法补全。
 
@@ -1198,7 +1198,7 @@
   "args": {
     "outputName": "Country.mmdb",      // 输出文件名为 Country.mmdb
     "overwriteList": ["cn", "google"], // 确保 cn、google 类别最后写入，且 google 比 cn 后写入
-    "onlyIPType": "ipv4"               // 只输出 cn、private 类别的 IPv4 地址
+    "onlyIPType": "ipv4"               // 只输出 IPv4 地址
   }
 }
 ```
@@ -1344,7 +1344,7 @@
   "args": {
     "outputName": "Country.mmdb",      // 输出文件名为 Country.mmdb
     "overwriteList": ["cn", "google"], // 确保 cn、google 类别最后写入，且 google 比 cn 后写入
-    "onlyIPType": "ipv4"               // 只输出 cn、private 类别的 IPv4 地址
+    "onlyIPType": "ipv4"               // 只输出 IPv4 地址
   }
 }
 ```
