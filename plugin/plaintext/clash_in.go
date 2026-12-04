@@ -7,7 +7,7 @@ import (
 )
 
 /*
-The types in this file extend the type `typeTextIn`,
+The types in this file extend the type `text_in`,
 which make it possible to support more formats for the project.
 */
 

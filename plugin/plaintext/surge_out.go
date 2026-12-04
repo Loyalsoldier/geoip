@@ -7,7 +7,7 @@ import (
 )
 
 /*
-The types in this file extend the type `typeTextOut`,
+The types in this file extend the type `text_out`,
 which make it possible to support more formats for the project.
 */
 
