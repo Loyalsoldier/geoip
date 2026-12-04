@@ -97,6 +97,7 @@ func TestNewSRSIn(t *testing.T) {
 		{name: "nil option ignored", opts: []lib.InputOption{nil}, wantErr: "missing name or uri or inputDir"},
 		{name: "name only", opts: []lib.InputOption{WithNameAndURI("cn", "")}, wantErr: "name and uri must be specified together"},
 		{name: "uri only", opts: []lib.InputOption{WithNameAndURI("", "a.srs")}, wantErr: "name and uri must be specified together"},
+		{name: "directory and file", opts: []lib.InputOption{WithInputDir("dir"), WithNameAndURI("cn", "cn.srs")}, wantErr: "inputDir is not allowed to be used with name or uri"},
 		{
 			name: "name and uri",
 			opts: []lib.InputOption{WithNameAndURI(" cn ", " a.srs ")},

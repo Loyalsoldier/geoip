@@ -61,6 +61,9 @@ func NewMRSIn(action lib.Action, opts ...lib.InputOption) (lib.InputConverter, e
 	if m.Name == "" && m.URI == "" && m.InputDir == "" {
 		return nil, fmt.Errorf("❌ [type %s | action %s] missing name or uri or inputDir", m.Type, m.Action)
 	}
+	if m.InputDir != "" && (m.Name != "" || m.URI != "") {
+		return nil, fmt.Errorf("❌ [type %s | action %s] inputDir is not allowed to be used with name or uri", m.Type, m.Action)
+	}
 
 	if (m.Name != "" && m.URI == "") || (m.Name == "" && m.URI != "") {
 		return nil, fmt.Errorf("❌ [type %s | action %s] name and uri must be specified together", m.Type, m.Action)

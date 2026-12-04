@@ -65,6 +65,9 @@ func TestInstanceInitConfigFromBytes(t *testing.T) {
 	}{
 		{"hujson", validConfig, false, 1, 1},
 		{"empty object", `{}`, false, 0, 0},
+		{"null config", `null`, true, 0, 0},
+		{"null input entry", `{"input":[{"type":"mockIn","action":"add"},null]}`, true, 0, 0},
+		{"null output entry", `{"input":[{"type":"mockIn","action":"add"}],"output":[{"type":"mockOut"},null]}`, true, 0, 0},
 		{"malformed", `{"input": [`, true, 0, 0},
 		{"bad converter", `{"input":[{"type":"nope","action":"add"}]}`, true, 0, 0},
 	}

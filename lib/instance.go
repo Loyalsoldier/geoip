@@ -3,7 +3,9 @@ package lib
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/tailscale/hujson"
@@ -50,20 +52,29 @@ func (i *instance) InitConfig(configFile string) error {
 }
 
 func (i *instance) InitConfigFromBytes(content []byte) error {
-	config := new(config)
+	var cfg *config
 
 	// Support JSON with comments and trailing commas
 	content, _ = hujson.Standardize(content)
 
-	if err := json.Unmarshal(content, &config); err != nil {
+	if err := json.Unmarshal(content, &cfg); err != nil {
 		return err
 	}
+	if cfg == nil {
+		return errors.New("configuration must be a JSON object")
+	}
+	if n := slices.Index(cfg.Input, nil); n >= 0 {
+		return fmt.Errorf("input[%d] must not be null", n)
+	}
+	if n := slices.Index(cfg.Output, nil); n >= 0 {
+		return fmt.Errorf("output[%d] must not be null", n)
+	}
 
-	for _, input := range config.Input {
+	for _, input := range cfg.Input {
 		i.input = append(i.input, input.converter)
 	}
 
-	for _, output := range config.Output {
+	for _, output := range cfg.Output {
 		i.output = append(i.output, output.converter)
 	}
 

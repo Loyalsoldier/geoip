@@ -226,7 +226,10 @@ func (g *geolite2_country_csv_in) process(file string, ccMap map[string]string, 
 	defer f.Close()
 
 	reader := csv.NewReader(f)
-	reader.Read() // skip header
+	// skip header line of the CSV
+	if _, err := reader.Read(); err != nil {
+		return fmt.Errorf("failed to read country CSV header: %w", err)
+	}
 
 	for {
 		record, err := reader.Read()

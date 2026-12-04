@@ -160,7 +160,10 @@ func (g *geolite2_asn_csv_in) process(file string, entries map[string]lib.Entry)
 	defer f.Close()
 
 	reader := csv.NewReader(f)
-	reader.Read() // skip header
+	// skip header line of the CSV
+	if _, err := reader.Read(); err != nil {
+		return fmt.Errorf("failed to read ASN CSV header: %w", err)
+	}
 
 	for {
 		record, err := reader.Read()

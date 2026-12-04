@@ -55,6 +55,9 @@ func NewSRSIn(action lib.Action, opts ...lib.InputOption) (lib.InputConverter, e
 	if s.Name == "" && s.URI == "" && s.InputDir == "" {
 		return nil, fmt.Errorf("❌ [type %s | action %s] missing name or uri or inputDir", s.Type, s.Action)
 	}
+	if s.InputDir != "" && (s.Name != "" || s.URI != "") {
+		return nil, fmt.Errorf("❌ [type %s | action %s] inputDir is not allowed to be used with name or uri", s.Type, s.Action)
+	}
 
 	if (s.Name != "" && s.URI == "") || (s.Name == "" && s.URI != "") {
 		return nil, fmt.Errorf("❌ [type %s | action %s] name and uri must be specified together", s.Type, s.Action)
