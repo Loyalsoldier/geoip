@@ -1056,6 +1056,29 @@ $ ./geoip compare old.mmdb https://example.com/new.mmdb
 
 `$` 表示记录本身，`[]` 表示任意数组元素。`-` 和 `+` 分别标出仅在第一个或第二个文件中出现的路径和类型。结构相同时输出 `MMDB record structures are identical.`，退出状态为 `0`；结构不同或文件读取失败时退出状态非零。
 
+使用 `--full`（`-f`）可列出单个文件的完整结构。比较两个文件时，`--full` 也会列出两边共有的路径和类型，不加 `-` 或 `+` 前缀：
+
+```bash
+$ ./geoip compare --full old.mmdb
+$: map
+$["country_id"]: uint16
+$["iso_code"]: string
+
+$ ./geoip compare --full old.mmdb new.mmdb
+--- old.mmdb
++++ new.mmdb
+$: map
+- $["country_id"]: uint16
++ $["country_id"]: uint32
+$["iso_code"]: string
+```
+
+使用 `--exclude`（`-x`）可在比较和显示时排除指定路径及其所有子路径。按输出中的路径原样填写（不含 `: 类型`），每个路径单独指定一次；不存在的路径不影响结果。如果剩余结构相同，命令将成功退出。例如：
+
+```bash
+$ ./geoip compare --exclude '$["country"]["names"]' --exclude '$["subdivisions"][]["names"]' old.mmdb new.mmdb
+```
+
 ### 列出支持的 `input` 和 `output` 格式（`list`）
 
 ```bash

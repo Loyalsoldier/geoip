@@ -196,6 +196,58 @@ func TestCompareEmptyDatabases(t *testing.T) {
 	}
 }
 
+func TestCompareFullAndExclude(t *testing.T) {
+	left := writeTestMMDB(t, "left", 4,
+		testRecord{"192.0.2.0/24", mmdbtype.Map{"code": mmdbtype.Uint32(1), "rows": mmdbtype.Slice{}}},
+		testRecord{"198.51.100.0/24", mmdbtype.Map{
+			"code": mmdbtype.String("GB"), "rows.extra": mmdbtype.Bool(true),
+			"rows": mmdbtype.Slice{mmdbtype.Map{"x,y": mmdbtype.Int32(1)}},
+		}},
+	)
+	right := writeTestMMDB(t, "right", 4,
+		testRecord{"192.0.2.0/24", mmdbtype.Map{"code": mmdbtype.Uint16(1)}},
+		testRecord{"198.51.100.0/24", mmdbtype.Map{
+			"code": mmdbtype.String("US"), "rows.extra": mmdbtype.Bool(false),
+			"rows": mmdbtype.Slice{mmdbtype.Map{"x,y": mmdbtype.Map{"new": mmdbtype.String("value")}}},
+		}},
+	)
+	const (
+		root    = "$: map\n"
+		code    = `$["code"]: string` + "\n"
+		oldType = `$["code"]: uint32` + "\n"
+		newType = `$["code"]: uint16` + "\n"
+		rows    = `$["rows"]: array` + "\n" + `$["rows"][]: map` + "\n"
+		field   = `$["rows"][]["x,y"]`
+		sibling = `$["rows.extra"]: bool` + "\n"
+		listing = root + code + oldType + rows + field + ": int32\n" + sibling
+	)
+	header := fmt.Sprintf("--- %s\n+++ %s\n", left, right)
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+		exit int
+	}{
+		{"list one", []string{"--full", left}, listing, 0},
+		{"list identical", []string{"-f", left, left}, fmt.Sprintf("--- %s\n+++ %s\n", left, left) + listing, 0},
+		{"full diff", []string{"--full", left, right}, header + root + code + "- " + oldType + "+ " + newType + rows +
+			"- " + field + ": int32\n+ " + field + ": map\n+ " + field + `["new"]: string` + "\n" + sibling, 1},
+		{"exclude subtree", []string{"--full", "-x", field, left, right}, header + root + code + "- " + oldType + "+ " + newType + rows + sibling, 1},
+		{"repeat exclusions", []string{"--exclude", `$["code"]`, "--exclude", field, left, right}, "MMDB record structures are identical.\n", 0},
+		{"exclude array elements", []string{"--full", "-x", `$["rows"][]`, left}, root + code + oldType + `$["rows"]: array` + "\n" + sibling, 0},
+		{"exclude exact path", []string{"--full", "-x", `$["rows"]`, "-x", `$["absent"]`, left}, root + code + oldType + sibling, 0},
+		{"exclude root", []string{"--full", "-x", "$", left}, "", 0},
+		{"exclude root on both sides", []string{"--full", "-x", "$", left, right}, header, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := runMain(t, "", append([]string{"compare"}, tc.args...)...)
+			if res.exitCode != tc.exit || res.stdout != tc.want {
+				t.Errorf("exit %d, want %d; stderr: %s\nstdout:\n%swant:\n%s", res.exitCode, tc.exit, res.stderr, res.stdout, tc.want)
+			}
+		})
+	}
+}
+
 func TestCompareErrors(t *testing.T) {
 	valid := writeTestMMDB(t, "valid", 4, testRecord{"192.0.2.0/24", mmdbtype.String("data")})
 	missing := filepath.Join(t.TempDir(), "missing.mmdb")
@@ -208,6 +260,8 @@ func TestCompareErrors(t *testing.T) {
 		{"no arguments", nil, "accepts 2 arg(s)"},
 		{"one argument", []string{valid}, "accepts 2 arg(s)"},
 		{"too many arguments", []string{valid, valid, valid}, "accepts 2 arg(s)"},
+		{"full without input", []string{"--full"}, "accepts between 1 and 2 arg(s)"},
+		{"full with extra input", []string{"--full", valid, valid, valid}, "accepts between 1 and 2 arg(s)"},
 		{"missing first file", []string{missing, valid}, missing},
 		{"invalid second file", []string{valid, invalid}, "invalid MaxMind DB"},
 	} {
@@ -263,5 +317,9 @@ func TestCompareWriteError(t *testing.T) {
 		if err := compareCmd.RunE(cmd, []string{left, second}); !errors.Is(err, io.ErrClosedPipe) {
 			t.Errorf("writing report: got %v, want closed pipe error", err)
 		}
+	}
+	cmd.Flags().Bool("full", true, "")
+	if err := compareCmd.RunE(cmd, []string{right}); !errors.Is(err, io.ErrClosedPipe) {
+		t.Errorf("writing full structure: got %v, want closed pipe error", err)
 	}
 }
