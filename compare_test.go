@@ -3,290 +3,220 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"math/big"
 	"net"
 	"os"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/maxmind/mmdbwriter"
 	"github.com/maxmind/mmdbwriter/mmdbtype"
+	"github.com/spf13/cobra"
 )
 
 type testRecord struct {
-	cidr string
-	data mmdbtype.DataType
+	network string
+	value   mmdbtype.DataType
 }
 
-// writeTestMMDB writes an MMDB file containing the given records and returns its path.
-func writeTestMMDB(t *testing.T, dir, name string, records []testRecord) string {
+func writeTestMMDB(t *testing.T, name string, ipVersion int, records ...testRecord) string {
 	t.Helper()
 	tree, err := mmdbwriter.New(mmdbwriter.Options{
-		DatabaseType:            "Test",
+		DatabaseType:            name,
+		IPVersion:               ipVersion,
 		IncludeReservedNetworks: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, r := range records {
-		_, ipNet, err := net.ParseCIDR(r.cidr)
+		_, network, err := net.ParseCIDR(r.network)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := tree.Insert(ipNet, r.data); err != nil {
+		if err := tree.Insert(network, r.value); err != nil {
 			t.Fatal(err)
 		}
 	}
-	path := filepath.Join(dir, name)
-	f, err := os.Create(path)
-	if err != nil {
+	var buf bytes.Buffer
+	if _, err := tree.WriteTo(&buf); err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	if _, err := tree.WriteTo(f); err != nil {
+	path := filepath.Join(t.TempDir(), name+".mmdb")
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path
 }
 
-func countryRecord(iso string, extra mmdbtype.Map) mmdbtype.Map {
-	m := mmdbtype.Map{
-		"country": mmdbtype.Map{
-			"iso_code": mmdbtype.String(iso),
-			"names":    mmdbtype.Map{"en": mmdbtype.String(iso)},
-		},
+func TestReadMMDBSchema(t *testing.T) {
+	// Non-map records are valid. Bytes and uint128 are scalars, not arrays
+	// of bytes or the implementation details of a Go big.Int.
+	scalars := mmdbtype.Slice{
+		mmdbtype.Bool(false), mmdbtype.Bytes{}, mmdbtype.String(""),
+		mmdbtype.Float32(1), mmdbtype.Float64(1), mmdbtype.Int32(-1),
+		mmdbtype.Uint16(1), mmdbtype.Uint32(1), mmdbtype.Uint64(1),
+		(*mmdbtype.Uint128)(big.NewInt(1)),
 	}
-	for k, v := range extra {
-		m[k] = v
-	}
-	return m
-}
-
-func TestWalkStructure(t *testing.T) {
-	s := make(mmdbStructure)
-	walkStructure(s, "", map[string]any{
-		"a":    map[string]any{"b": "x", "c": uint64(1)},
-		"list": []any{map[string]any{"d": true}, map[string]any{"e": 1.5}},
-		"f":    []any{},
-	})
-	want := map[string]string{
-		"a":         "map",
-		"a.b":       "string",
-		"a.c":       "uint64",
-		"list":      "array",
-		"list.[]":   "map",
-		"list.[].d": "bool",
-		"list.[].e": "float64",
-		"f":         "array",
-	}
-	if len(s) != len(want) {
-		t.Fatalf("got %d paths %v, want %d", len(s), s, len(want))
-	}
-	for p, typ := range want {
-		if got := s.types(p); got != typ {
-			t.Errorf("types(%q) = %q, want %q", p, got, typ)
-		}
-	}
-
-	// Non-map root record and mixed types at the same path.
-	s = make(mmdbStructure)
-	walkStructure(s, "", "root")
-	walkStructure(s, "", uint32(1))
-	if got := s.types(""); got != "string|uint32" {
-		t.Errorf("root types = %q", got)
-	}
-}
-
-func TestCompareStructures(t *testing.T) {
-	s1 := mmdbStructure{}
-	s1.add("same", "string")
-	s1.add("only1", "string")
-	s1.add("diff", "string")
-	s2 := mmdbStructure{}
-	s2.add("same", "string")
-	s2.add("only2", "map")
-	s2.add("diff", "uint32")
-
-	got := compareStructures(s1, s2)
-	want := structureDiff{
-		OnlyInFirst:    []string{"only1"},
-		OnlyInSecond:   []string{"only2"},
-		TypeMismatches: []string{"diff"},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("compareStructures = %+v, want %+v", got, want)
-	}
-	if got.empty() {
-		t.Error("diff should not be empty")
-	}
-	if !compareStructures(s1, s1).empty() {
-		t.Error("diff of identical structures should be empty")
-	}
-}
-
-func TestExtractMMDBStructure(t *testing.T) {
-	dir := t.TempDir()
-	// Keys absent from some records must still be collected; records sharing
-	// data must be handled once.
-	shared := countryRecord("CN", nil)
-	file := writeTestMMDB(t, dir, "a.mmdb", []testRecord{
-		{"1.0.0.0/24", shared},
-		{"2.0.0.0/24", shared},
-		{"3.0.0.0/24", countryRecord("US", mmdbtype.Map{
-			"subdivisions": mmdbtype.Slice{mmdbtype.Map{"iso_code": mmdbtype.String("CA")}},
-		})},
-		{"2001:db8::/32", countryRecord("JP", mmdbtype.Map{"is_anycast": mmdbtype.Bool(true)})},
-	})
-
-	s, err := extractMMDBStructure(file)
+	path := writeTestMMDB(t, "types", 6,
+		testRecord{"192.0.2.0/24", scalars},
+		testRecord{"198.51.100.0/24", scalars}, // shared record offset
+		testRecord{"2001:db8::/32", mmdbtype.Map{"": mmdbtype.Map{}, "[]": mmdbtype.Slice{}}},
+		testRecord{"3000::/16", mmdbtype.String("")},
+	)
+	got, err := readMMDBSchema(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{"country", "country.iso_code", "country.names", "country.names.en", "subdivisions", "subdivisions.[]", "subdivisions.[].iso_code", "is_anycast"} {
-		if _, ok := s[p]; !ok {
-			t.Errorf("missing path %q in %v", p, s)
-		}
+	want := []string{
+		"$: array", "$: map", "$: string", `$[""]: map`, `$["[]"]: array`,
+		"$[]: bool", "$[]: bytes", "$[]: float32", "$[]: float64", "$[]: int32",
+		"$[]: string", "$[]: uint128", "$[]: uint16", "$[]: uint32", "$[]: uint64",
 	}
-	if len(s) != 8 {
-		t.Errorf("got %d paths, want 8: %v", len(s), s)
+	if entries := slices.Sorted(maps.Keys(got)); !slices.Equal(entries, want) {
+		t.Errorf("schema:\n%q\nwant:\n%q", entries, want)
 	}
 }
 
-func TestExtractMMDBStructureErrors(t *testing.T) {
-	dir := t.TempDir()
-
-	if _, err := extractMMDBStructure(filepath.Join(dir, "missing.mmdb")); err == nil || !strings.Contains(err.Error(), "failed to open") {
-		t.Errorf("missing file: err = %v", err)
+func TestCompareIgnoresValuesAndRecordBoundaries(t *testing.T) {
+	first := writeTestMMDB(t, "old", 4,
+		testRecord{"192.0.2.0/25", mmdbtype.Map{
+			"tags": mmdbtype.Slice{mmdbtype.Map{"name": mmdbtype.String("A")}, mmdbtype.Bool(true)},
+		}},
+		testRecord{"192.0.2.128/25", mmdbtype.Map{
+			"tags": mmdbtype.Slice{mmdbtype.Map{"id": mmdbtype.Uint32(1)}},
+			"late": mmdbtype.String(""),
+		}},
+	)
+	second := writeTestMMDB(t, "new", 6,
+		testRecord{"2001:db8::/32", mmdbtype.Map{
+			"late": mmdbtype.String("present"),
+			"tags": mmdbtype.Slice{
+				mmdbtype.Bool(false), mmdbtype.Bool(true),
+				mmdbtype.Map{"id": mmdbtype.Uint32(42), "name": mmdbtype.String("B")},
+			},
+		}},
+	)
+	res := runMain(t, "", "compare", first, second)
+	if res.exitCode != 0 || res.stdout != "MMDB record structures are identical.\n" || res.stderr != "" {
+		t.Errorf("unexpected compare result: %+v", res)
 	}
+}
 
-	bad := filepath.Join(dir, "bad.mmdb")
-	if err := os.WriteFile(bad, []byte("not a mmdb"), 0o644); err != nil {
-		t.Fatal(err)
+func TestCompareReportsDifferences(t *testing.T) {
+	first := writeTestMMDB(t, "first", 4,
+		testRecord{"192.0.2.0/24", mmdbtype.Map{
+			"a.b": mmdbtype.String("literal key"),
+			"id":  mmdbtype.Uint16(1),
+		}},
+		testRecord{"198.51.100.0/24", mmdbtype.Map{
+			"rows": mmdbtype.Slice{mmdbtype.Slice{mmdbtype.Map{}, mmdbtype.Map{"rare": mmdbtype.Bool(true)}}},
+		}},
+	)
+	second := writeTestMMDB(t, "second", 4,
+		testRecord{"192.0.2.0/24", mmdbtype.Map{
+			"a":     mmdbtype.Map{"b": mmdbtype.String("nested key")},
+			"id":    mmdbtype.Uint32(1),
+			"odd\n": mmdbtype.String("escaped key"),
+			"rows":  mmdbtype.Slice{mmdbtype.Slice{mmdbtype.Map{}}},
+		}},
+	)
+	res := runMain(t, "", "compare", first, second)
+	want := fmt.Sprintf("--- %s\n+++ %s\n", first, second) + `- $["a.b"]: string
+- $["id"]: uint16
+- $["rows"][][]["rare"]: bool
++ $["a"]: map
++ $["a"]["b"]: string
++ $["id"]: uint32
++ $["odd\n"]: string
+`
+	if res.exitCode != 1 || res.stdout != want || !strings.Contains(res.stderr, "MMDB record structures differ") {
+		t.Errorf("unexpected compare result: %+v\nwant diff:\n%s", res, want)
 	}
-	if _, err := extractMMDBStructure(bad); err == nil || !strings.Contains(err.Error(), "failed to open") {
-		t.Errorf("invalid file: err = %v", err)
-	}
+}
 
-	// Corrupt the data section so that decoding a record fails.
-	good := writeTestMMDB(t, dir, "good.mmdb", []testRecord{
-		{"1.0.0.0/24", mmdbtype.Map{"k": mmdbtype.String("v")}},
-	})
-	raw, err := os.ReadFile(good)
+func TestCompareEmptyDatabases(t *testing.T) {
+	empty := writeTestMMDB(t, "empty", 4)
+	withEmptyMap := writeTestMMDB(t, "map", 4, testRecord{"192.0.2.0/24", mmdbtype.Map{}})
+	if res := runMain(t, "", "compare", empty, empty); res.exitCode != 0 {
+		t.Errorf("two empty schemas should match: %+v", res)
+	}
+	if res := runMain(t, "", "compare", empty, withEmptyMap); res.exitCode != 1 || !strings.Contains(res.stdout, "+ $: map\n") {
+		t.Errorf("no records should differ from an empty map record: %+v", res)
+	}
+}
+
+func TestCompareErrors(t *testing.T) {
+	valid := writeTestMMDB(t, "valid", 4, testRecord{"192.0.2.0/24", mmdbtype.String("data")})
+	missing := filepath.Join(t.TempDir(), "missing.mmdb")
+	invalid := writeFile(t, t.TempDir(), "invalid.mmdb", "not a database")
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"no arguments", nil, "accepts 2 arg(s)"},
+		{"one argument", []string{valid}, "accepts 2 arg(s)"},
+		{"too many arguments", []string{valid, valid, valid}, "accepts 2 arg(s)"},
+		{"missing first file", []string{missing, valid}, missing},
+		{"invalid second file", []string{valid, invalid}, "invalid MaxMind DB"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := runMain(t, "", append([]string{"compare"}, tc.args...)...)
+			if res.exitCode != 1 || res.stdout != "" || !strings.Contains(res.stderr, tc.want) {
+				t.Errorf("unexpected compare result: %+v", res)
+			}
+		})
+	}
+}
+
+func TestCompareRejectsDamagedRecords(t *testing.T) {
+	const payload = "unique record payload"
+	valid := writeTestMMDB(t, "source", 4, testRecord{"192.0.2.0/24", mmdbtype.String(payload)})
+	data, err := os.ReadFile(valid)
 	if err != nil {
 		t.Fatal(err)
 	}
-	marker := []byte("\xab\xcd\xefMaxMind.com")
-	idx := bytes.Index(raw, marker)
-	sep := bytes.Index(raw, make([]byte, 16)) // data section separator
-	if idx < 0 || sep < 0 {
-		t.Fatal("unexpected mmdb layout")
+	before, after, ok := bytes.Cut(data, []byte(payload))
+	if !ok || len(before) == 0 {
+		t.Fatal("missing fixture record")
 	}
-	corrupt := append([]byte{}, raw...)
-	for i := sep + 16; i < idx; i++ {
-		corrupt[i] = 0xff
-	}
-	corruptFile := filepath.Join(dir, "corrupt.mmdb")
-	if err := os.WriteFile(corruptFile, corrupt, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := extractMMDBStructure(corruptFile); err == nil || !strings.Contains(err.Error(), "failed to decode") {
-		t.Errorf("corrupt data: err = %v", err)
-	}
-
-	// Corrupt the search tree so that network traversal fails.
-	corrupt = append([]byte{}, raw...)
-	for i := 0; i < sep; i++ {
-		corrupt[i] = 0xff
-	}
-	corruptTree := filepath.Join(dir, "corrupt_tree.mmdb")
-	if err := os.WriteFile(corruptTree, corrupt, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := extractMMDBStructure(corruptTree); err == nil || !strings.Contains(err.Error(), "failed to read") {
-		t.Errorf("corrupt tree: err = %v", err)
+	// Leave the tree and metadata intact. Removing the string payload leaves
+	// an undecodable record; removing its header too leaves a dangling tree pointer.
+	for _, tc := range []struct {
+		name       string
+		headerTrim int
+	}{
+		{"truncated record", 0},
+		{"missing record", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			damaged := slices.Concat(before[:len(before)-tc.headerTrim], after)
+			path := writeFile(t, t.TempDir(), "damaged.mmdb", string(damaged))
+			res := runMain(t, "", "compare", valid, path)
+			if res.exitCode != 1 || res.stdout != "" || !strings.Contains(res.stderr, "damaged.mmdb") {
+				t.Errorf("unexpected compare result: %+v", res)
+			}
+		})
 	}
 }
 
-func TestCompareMMDBFiles(t *testing.T) {
-	dir := t.TempDir()
-	a := writeTestMMDB(t, dir, "a.mmdb", []testRecord{
-		{"1.0.0.0/24", countryRecord("CN", nil)},
-		{"2.0.0.0/24", countryRecord("US", mmdbtype.Map{"extra": mmdbtype.Uint32(1)})},
-	})
-	same := writeTestMMDB(t, dir, "same.mmdb", []testRecord{
-		{"8.0.0.0/24", countryRecord("JP", mmdbtype.Map{"extra": mmdbtype.Uint32(2)})},
-	})
-	diff := writeTestMMDB(t, dir, "diff.mmdb", []testRecord{
-		{"1.0.0.0/24", countryRecord("CN", mmdbtype.Map{
-			"extra": mmdbtype.String("x"),
-			"other": mmdbtype.Bool(false),
-		})},
-	})
-	missing := filepath.Join(dir, "missing.mmdb")
-
-	t.Run("same", func(t *testing.T) {
-		var out bytes.Buffer
-		if err := compareMMDBFiles(&out, a, same); err != nil {
-			t.Fatal(err)
+func TestCompareWriteError(t *testing.T) {
+	left := writeTestMMDB(t, "left", 4)
+	right := writeTestMMDB(t, "right", 4, testRecord{"192.0.2.0/24", mmdbtype.String("test")})
+	cmd := &cobra.Command{}
+	reader, out := io.Pipe()
+	reader.Close()
+	defer out.Close()
+	cmd.SetOut(out)
+	for _, second := range []string{left, right} {
+		if err := compareCmd.RunE(cmd, []string{left, second}); !errors.Is(err, io.ErrClosedPipe) {
+			t.Errorf("writing report: got %v, want closed pipe error", err)
 		}
-		if !strings.Contains(out.String(), "are the same (5 key paths)") {
-			t.Errorf("output = %q", out.String())
-		}
-	})
-
-	t.Run("different", func(t *testing.T) {
-		var out bytes.Buffer
-		err := compareMMDBFiles(&out, diff, a)
-		if !errors.Is(err, errStructureMismatch) {
-			t.Fatalf("err = %v", err)
-		}
-		want := "only in " + diff + ": other (bool)\n" +
-			"type mismatch: extra (string vs uint64)\n"
-		if out.String() != want {
-			t.Errorf("output = %q, want %q", out.String(), want)
-		}
-
-		out.Reset()
-		_ = compareMMDBFiles(&out, a, diff)
-		if !strings.Contains(out.String(), "only in "+diff+": other (bool)") {
-			t.Errorf("output = %q", out.String())
-		}
-	})
-
-	t.Run("open errors", func(t *testing.T) {
-		if err := compareMMDBFiles(&bytes.Buffer{}, missing, a); err == nil {
-			t.Error("expected error for first file")
-		}
-		if err := compareMMDBFiles(&bytes.Buffer{}, a, missing); err == nil {
-			t.Error("expected error for second file")
-		}
-	})
-}
-
-func TestCompareCommand(t *testing.T) {
-	dir := t.TempDir()
-	a := writeTestMMDB(t, dir, "a.mmdb", []testRecord{{"1.0.0.0/24", countryRecord("CN", nil)}})
-	b := writeTestMMDB(t, dir, "b.mmdb", []testRecord{{"1.0.0.0/24", mmdbtype.Map{"x": mmdbtype.String("y")}}})
-
-	run := func(args ...string) (string, error) {
-		var out bytes.Buffer
-		compareCmd.SetOut(&out)
-		defer compareCmd.SetOut(nil)
-		if err := compareCmd.Args(compareCmd, args); err != nil {
-			return "", err
-		}
-		err := compareCmd.RunE(compareCmd, args)
-		return out.String(), err
-	}
-
-	if out, err := run(a, a); err != nil || !strings.Contains(out, "are the same") {
-		t.Errorf("same: out=%q err=%v", out, err)
-	}
-	if _, err := run(a, b); !errors.Is(err, errStructureMismatch) {
-		t.Errorf("different: err=%v", err)
-	}
-	if _, err := run(a); err == nil {
-		t.Error("expected error for wrong arg count")
 	}
 }

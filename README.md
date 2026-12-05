@@ -1016,6 +1016,7 @@ CLI 提供的功能如下：
 - GeoIP 数据格式转换（`convert`）
 - 查找 IP 或 CIDR 所在类别（`lookup`）
 - 去重和合并 IP 与 CIDR（`merge`）
+- 比较两个 MMDB 文件的记录结构（`compare`）
 
 ### 总览
 
@@ -1027,7 +1028,7 @@ Usage:
   geoip [command]
 
 Available Commands:
-  compare     Compare the complete record structures of two MaxMind MMDB files
+  compare     Compare the record structures of two MMDB files
   convert     Convert geoip data from one format to another by using config file
   help        Help about any command
   list        List all available input and output formats
@@ -1039,6 +1040,21 @@ Flags:
 
 Use "geoip [command] --help" for more information about a command.
 ```
+
+### 比较 MMDB 记录结构（`compare`）
+
+`geoip compare <first.mmdb> <second.mmdb>` 比较两个本地 MMDB 文件中所有记录的键和类型。它会合并不同记录和数组元素中出现的键，包括可选的嵌套字段；不比较字段值、数组长度或顺序、IP 网段和数据库元数据。
+
+```bash
+$ ./geoip compare old.mmdb new.mmdb
+--- old.mmdb
++++ new.mmdb
+- $["country_id"]: uint16
++ $["country_id"]: uint32
++ $["subdivisions"][]["iso_code"]: string
+```
+
+`$` 表示记录本身，`[]` 表示任意数组元素。`-` 和 `+` 分别标出仅在第一个或第二个文件中出现的路径和类型。结构相同时输出 `MMDB record structures are identical.`，退出状态为 `0`；结构不同或文件读取失败时退出状态非零。
 
 ### 列出支持的 `input` 和 `output` 格式（`list`）
 
