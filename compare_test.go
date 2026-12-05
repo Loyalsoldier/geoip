@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"math/big"
 	"net"
@@ -27,7 +28,6 @@ func writeTestMMDB(t *testing.T, name string, ipVersion int, records ...testReco
 	t.Helper()
 	tree, err := mmdbwriter.New(mmdbwriter.Options{
 		DatabaseType:            name,
-		Description:             map[string]string{"en": name},
 		IPVersion:               ipVersion,
 		IncludeReservedNetworks: true,
 	})
@@ -175,22 +175,48 @@ func TestCompareErrors(t *testing.T) {
 	}
 }
 
+func TestCompareRejectsDamagedRecords(t *testing.T) {
+	const payload = "unique record payload"
+	valid := writeTestMMDB(t, "source", 4, testRecord{"192.0.2.0/24", mmdbtype.String(payload)})
+	data, err := os.ReadFile(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, after, ok := bytes.Cut(data, []byte(payload))
+	if !ok || len(before) == 0 {
+		t.Fatal("missing fixture record")
+	}
+	// Leave the tree and metadata intact. Removing the string payload leaves
+	// an undecodable record; removing its header too leaves a dangling tree pointer.
+	for _, tc := range []struct {
+		name       string
+		headerTrim int
+	}{
+		{"truncated record", 0},
+		{"missing record", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			damaged := slices.Concat(before[:len(before)-tc.headerTrim], after)
+			path := writeFile(t, t.TempDir(), "damaged.mmdb", string(damaged))
+			res := runMain(t, "", "compare", valid, path)
+			if res.exitCode != 1 || res.stdout != "" || !strings.Contains(res.stderr, "damaged.mmdb") {
+				t.Errorf("unexpected compare result: %+v", res)
+			}
+		})
+	}
+}
+
 func TestCompareWriteError(t *testing.T) {
 	left := writeTestMMDB(t, "left", 4)
 	right := writeTestMMDB(t, "right", 4, testRecord{"192.0.2.0/24", mmdbtype.String("test")})
 	cmd := &cobra.Command{}
-	// Use a closed file so both direct and buffered writes return a real I/O error.
-	out, err := os.CreateTemp(t.TempDir(), "stdout")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := out.Close(); err != nil {
-		t.Fatal(err)
-	}
+	reader, out := io.Pipe()
+	reader.Close()
+	defer out.Close()
 	cmd.SetOut(out)
 	for _, second := range []string{left, right} {
-		if err := compareCmd.RunE(cmd, []string{left, second}); !errors.Is(err, os.ErrClosed) {
-			t.Errorf("writing report: got %v, want closed file error", err)
+		if err := compareCmd.RunE(cmd, []string{left, second}); !errors.Is(err, io.ErrClosedPipe) {
+			t.Errorf("writing report: got %v, want closed pipe error", err)
 		}
 	}
 }

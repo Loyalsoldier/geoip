@@ -21,9 +21,11 @@ func init() {
 }
 
 var compareCmd = &cobra.Command{
-	Use:           "compare <first.mmdb> <second.mmdb>",
-	Short:         "Compare the record structures of two MMDB files",
-	Long:          "Compare all observed record keys and MMDB types, including nested maps and array elements. Values, IP networks, and database metadata are not compared.",
+	Use:   "compare <first.mmdb> <second.mmdb>",
+	Short: "Compare the record structures of two MMDB files",
+	Long: `Compare all observed record keys and MMDB types, including nested maps and array
+elements. Values, IP networks, and database metadata are not compared. If the
+structures differ, print the differences and exit with a nonzero status.`,
 	Args:          cobra.ExactArgs(2),
 	SilenceUsage:  true,
 	SilenceErrors: true,
@@ -92,10 +94,6 @@ func readMMDBSchema(path string) (mmdbSchema, error) {
 		return nil, err
 	}
 	defer db.Close()
-	// Validate the data before using the type-preserving custom unmarshaler.
-	if err := db.Verify(); err != nil {
-		return nil, err
-	}
 
 	schema := make(mmdbSchema)
 	seen := make(map[uintptr]struct{})
@@ -106,13 +104,25 @@ func readMMDBSchema(path string) (mmdbSchema, error) {
 		if _, ok := seen[record.Offset()]; ok {
 			continue
 		}
-		// Decoding into any would widen uint16 and uint32 fields to uint64.
-		var value mmdbtype.Unmarshaler
-		if err := record.Decode(&value); err != nil {
-			return nil, err
+		value, err := decodeMMDBRecord(record)
+		if err != nil {
+			return nil, fmt.Errorf("decoding %s: %w", record.Prefix(), err)
 		}
-		schema.observe("$", value.Result())
+		schema.observe("$", value)
 		seen[record.Offset()] = struct{}{}
 	}
 	return schema, nil
+}
+
+func decodeMMDBRecord(record maxminddb.Result) (mmdbtype.DataType, error) {
+	// Validate this record with the reader's depth and expansion limits before
+	// custom decoding. A full db.Verify() would also require optional metadata.
+	if err := record.Decode(new(any)); err != nil {
+		return nil, err
+	}
+	// Decoding into any widens uint16 and uint32 fields to uint64. Recover
+	// their MMDB types rather than comparing those normalized Go values.
+	var value mmdbtype.Unmarshaler
+	err := record.Decode(&value)
+	return value.Result(), err
 }
