@@ -8,6 +8,8 @@ import (
 	"maps"
 	"math/big"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -105,6 +107,49 @@ func TestCompareIgnoresValuesAndRecordBoundaries(t *testing.T) {
 	res := runMain(t, "", "compare", first, second)
 	if res.exitCode != 0 || res.stdout != "MMDB record structures are identical.\n" || res.stderr != "" {
 		t.Errorf("unexpected compare result: %+v", res)
+	}
+}
+
+func TestCompareRemoteSources(t *testing.T) {
+	local := writeTestMMDB(t, "Country", 4, testRecord{"192.0.2.0/24", mmdbtype.String("GB")})
+	empty := writeTestMMDB(t, "empty", 4)
+	writeFile(t, filepath.Dir(local), "bad.mmdb", "not an MMDB")
+	files := http.FileServer(http.Dir(filepath.Dir(local)))
+	plain := httptest.NewServer(files)
+	t.Cleanup(plain.Close)
+	secure := httptest.NewTLSServer(files)
+	t.Cleanup(secure.Close)
+
+	// Trust the test server's certificate for the http.Get used by GetRemoteURLContent.
+	oldClient := http.DefaultClient
+	http.DefaultClient = secure.Client()
+	t.Cleanup(func() { http.DefaultClient = oldClient })
+
+	httpURL := "HTTP" + strings.TrimPrefix(plain.URL, "http") + "/Country.mmdb?version=1"
+	httpsURL := secure.URL + "/Country.mmdb"
+	const identical = "MMDB record structures are identical.\n"
+	for _, tc := range []struct {
+		name, first, second, wantOutput, wantErr string
+	}{
+		{"HTTP and local", httpURL, local, identical, ""},
+		{"local and HTTPS", local, httpsURL, identical, ""},
+		{"two URLs", httpsURL, httpURL, identical, ""},
+		{"different structures", empty, httpsURL, "--- " + empty + "\n+++ " + httpsURL + "\n+ $: string\n", "structures differ"},
+		{"HTTP error", plain.URL + "/missing.mmdb", local, "", "404 Not Found"},
+		{"invalid remote content", local, secure.URL + "/bad.mmdb", "", "invalid MaxMind DB"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			cmd := &cobra.Command{}
+			cmd.SetOut(&out)
+			err := compareCmd.RunE(cmd, []string{tc.first, tc.second})
+			if (err == nil) != (tc.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Errorf("error = %v, want %q", err, tc.wantErr)
+			}
+			if got := out.String(); got != tc.wantOutput {
+				t.Errorf("output = %q, want %q", got, tc.wantOutput)
+			}
+		})
 	}
 }
 
