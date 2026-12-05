@@ -26,11 +26,28 @@ func init() {
 var compareCmd = &cobra.Command{
 	Use:   "compare <first> [second]",
 	Short: "Compare the record structures of two MMDB files",
-	Long: `Each input can be a local MMDB file or an HTTP(S) URL.
-Compare all observed record keys and MMDB types, including nested maps and array
-elements. Values, IP networks, and database metadata are not compared. If the
-structures differ, print the differences and exit with a nonzero status.
+	Long: `Compare the record structures of two MMDB files.
+
+Each input is a local file path or an HTTP(S) URL. Every distinct record is
+scanned, so keys that occur only in some records or array elements are found.
+Values, array lengths, IP networks, and database metadata are not compared.
+
+A structure is a sorted list of paths with the MMDB type observed at each, such
+as '$["subdivisions"][]["iso_code"]: string'. '$' is the record itself,
+'["key"]' is a map key, and '[]' is any element of an array.
+
+If the structures are identical, print a confirmation and exit with status 0.
+Otherwise print the differences and exit with a nonzero status: "-" marks an
+entry found only in the first input, "+" one found only in the second.
 With --full, the second input is optional.`,
+	Example: `  # Compare a local file with a remote one
+  geoip compare old.mmdb https://example.com/new.mmdb
+
+  # Print the complete structure of a single file
+  geoip compare --full Country.mmdb
+
+  # Ignore localized names when comparing
+  geoip compare -x '$["country"]["names"]' -x '$["subdivisions"][]["names"]' old.mmdb new.mmdb`,
 	Args: func(cmd *cobra.Command, args []string) error {
 		if full, _ := cmd.Flags().GetBool("full"); full {
 			return cobra.RangeArgs(1, 2)(cmd, args)
@@ -43,7 +60,11 @@ With --full, the second input is optional.`,
 		paths, _ := cmd.Flags().GetStringArray("exclude")
 		excluded := make(map[string]struct{}, len(paths))
 		for _, path := range paths {
-			excluded[path] = struct{}{}
+			canonical, err := canonicalSchemaPath(path)
+			if err != nil {
+				return err
+			}
+			excluded[canonical] = struct{}{}
 		}
 		first, err := readMMDBSchema(args[0], excluded)
 		if err != nil {
@@ -80,29 +101,84 @@ With --full, the second input is optional.`,
 	},
 }
 
-// A schema is the union of (path, MMDB type) pairs across all records.
+// mmdbSchema is the set of "path: type" entries observed across all records.
 // Quoted map keys cannot collide with array steps, which have no index.
 type mmdbSchema map[string]struct{}
 
-func (s mmdbSchema) observe(path string, value mmdbtype.DataType, excluded map[string]struct{}) {
+// maxSchemaBytes limits the total length of the entries collected from one
+// input. The reader's limits bound a record but not the paths built from it:
+// a long key above a wide map is repeated in the path of every entry below it.
+const maxSchemaBytes = 64 << 20
+
+var errSchemaTooLarge = fmt.Errorf("record structure exceeds %d MiB of paths", maxSchemaBytes>>20)
+
+// observe records the type of value at path, then descends into map entries
+// and array elements. An excluded path is skipped along with its descendants.
+// Each new entry is charged to budget, which starts at maxSchemaBytes.
+func (s mmdbSchema) observe(path string, value mmdbtype.DataType, excluded map[string]struct{}, budget *int) error {
 	if _, skip := excluded[path]; skip {
-		return
+		return nil
 	}
 	kind := strings.ToLower(reflect.Indirect(reflect.ValueOf(value)).Type().Name())
 	switch v := value.(type) {
 	case mmdbtype.Map:
 		for k, child := range v {
-			s.observe(path+"["+strconv.Quote(string(k))+"]", child, excluded)
+			if err := s.observe(path+"["+strconv.Quote(string(k))+"]", child, excluded, budget); err != nil {
+				return err
+			}
 		}
 	case mmdbtype.Slice:
 		kind = "array"
 		for _, child := range v {
-			s.observe(path+"[]", child, excluded)
+			if err := s.observe(path+"[]", child, excluded, budget); err != nil {
+				return err
+			}
 		}
 	}
-	s[path+": "+kind] = struct{}{}
+	entry := path + ": " + kind
+	if _, seen := s[entry]; !seen {
+		if *budget -= len(entry); *budget < 0 {
+			return errSchemaTooLarge
+		}
+		s[entry] = struct{}{}
+	}
+	return nil
 }
 
+// canonicalSchemaPath validates a path given to --exclude and returns it as
+// observe writes it. A malformed path could never match, so the exclusion
+// would silently have no effect; shells that strip the inner double quotes
+// make that an easy mistake.
+func canonicalSchemaPath(path string) (string, error) {
+	invalid := fmt.Errorf(`invalid --exclude path %q: expected $ followed by ["key"] or [] steps, such as $["country"]["names"]`, path)
+	rest, ok := strings.CutPrefix(path, "$")
+	if !ok {
+		return "", invalid
+	}
+	canonical := "$"
+	for rest != "" {
+		if after, ok := strings.CutPrefix(rest, "[]"); ok {
+			canonical, rest = canonical+"[]", after
+			continue
+		}
+		if !strings.HasPrefix(rest, `["`) {
+			return "", invalid
+		}
+		quoted, err := strconv.QuotedPrefix(rest[1:])
+		if err != nil || !strings.HasPrefix(rest[1+len(quoted):], "]") {
+			return "", invalid
+		}
+		key, _ := strconv.Unquote(quoted)
+		canonical += "[" + strconv.Quote(key) + "]"
+		rest = rest[len(quoted)+2:]
+	}
+	return canonical, nil
+}
+
+// writeSchemaDiff prints entries found only in first with "-" and entries
+// found only in second with "+", each group sorted, removals first. With full,
+// entries found in both are printed without a prefix and the changes are
+// placed between them in sorted order.
 func writeSchemaDiff(w io.Writer, first, second mmdbSchema, full bool) {
 	right := slices.Sorted(maps.Keys(second))
 	for _, entry := range slices.Sorted(maps.Keys(first)) {
@@ -126,6 +202,7 @@ func writeSchemaDiff(w io.Writer, first, second mmdbSchema, full bool) {
 	}
 }
 
+// openMMDB opens a local file, or downloads an HTTP(S) URL into memory.
 func openMMDB(source string) (*maxminddb.Reader, error) {
 	lower := strings.ToLower(source)
 	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
@@ -138,6 +215,10 @@ func openMMDB(source string) (*maxminddb.Reader, error) {
 	return maxminddb.Open(source)
 }
 
+// readMMDBSchema collects the schema of every record reachable from the search
+// tree. Networks that share a data record are decoded only once. The reader
+// walks tree paths rather than nodes, so a crafted tree that reuses nodes can
+// still take exponential time to traverse.
 func readMMDBSchema(source string, excluded map[string]struct{}) (mmdbSchema, error) {
 	db, err := openMMDB(source)
 	if err != nil {
@@ -146,6 +227,7 @@ func readMMDBSchema(source string, excluded map[string]struct{}) (mmdbSchema, er
 	defer db.Close()
 
 	schema := make(mmdbSchema)
+	budget := maxSchemaBytes
 	seen := make(map[uintptr]struct{})
 	for record := range db.Networks() {
 		if err := record.Err(); err != nil {
@@ -155,15 +237,18 @@ func readMMDBSchema(source string, excluded map[string]struct{}) (mmdbSchema, er
 			continue
 		}
 		value, err := decodeMMDBRecord(record)
+		if err == nil {
+			err = schema.observe("$", value, excluded, &budget)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("decoding %s: %w", record.Prefix(), err)
 		}
-		schema.observe("$", value, excluded)
 		seen[record.Offset()] = struct{}{}
 	}
 	return schema, nil
 }
 
+// decodeMMDBRecord returns a record with its exact MMDB types.
 func decodeMMDBRecord(record maxminddb.Result) (mmdbtype.DataType, error) {
 	// Validate this record with the reader's depth and expansion limits before
 	// custom decoding. A full db.Verify() would also require optional metadata.

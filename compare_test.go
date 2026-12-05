@@ -180,7 +180,10 @@ func TestCompareReportsDifferences(t *testing.T) {
 + $["id"]: uint32
 + $["odd\n"]: string
 `
-	if res.exitCode != 1 || res.stdout != want || !strings.Contains(res.stderr, "MMDB record structures differ") {
+	// The diff is the only output: a difference is neither a usage error nor
+	// reported twice.
+	if res.exitCode != 1 || res.stdout != want ||
+		!strings.HasSuffix(res.stderr, " MMDB record structures differ\n") || strings.Count(res.stderr, "\n") != 1 {
 		t.Errorf("unexpected compare result: %+v\nwant diff:\n%s", res, want)
 	}
 }
@@ -233,6 +236,7 @@ func TestCompareFullAndExclude(t *testing.T) {
 		{"full diff", []string{"--full", left, right}, header + root + code + "- " + oldType + "+ " + newType + rows +
 			"- " + field + ": int32\n+ " + field + ": map\n+ " + field + `["new"]: string` + "\n" + sibling, 1},
 		{"exclude subtree", []string{"--full", "-x", field, left, right}, header + root + code + "- " + oldType + "+ " + newType + rows + sibling, 1},
+		{"exclude escaped key", []string{"--full", "-x", `$["rows"][]["x\u002cy"]`, left, right}, header + root + code + "- " + oldType + "+ " + newType + rows + sibling, 1},
 		{"repeat exclusions", []string{"--exclude", `$["code"]`, "--exclude", field, left, right}, "MMDB record structures are identical.\n", 0},
 		{"exclude array elements", []string{"--full", "-x", `$["rows"][]`, left}, root + code + oldType + `$["rows"]: array` + "\n" + sibling, 0},
 		{"exclude exact path", []string{"--full", "-x", `$["rows"]`, "-x", `$["absent"]`, left}, root + code + oldType + sibling, 0},
@@ -243,6 +247,52 @@ func TestCompareFullAndExclude(t *testing.T) {
 			res := runMain(t, "", append([]string{"compare"}, tc.args...)...)
 			if res.exitCode != tc.exit || res.stdout != tc.want {
 				t.Errorf("exit %d, want %d; stderr: %s\nstdout:\n%swant:\n%s", res.exitCode, tc.exit, res.stderr, res.stdout, tc.want)
+			}
+		})
+	}
+}
+
+func TestCanonicalSchemaPath(t *testing.T) {
+	for path, want := range map[string]string{
+		"$":                        "$",
+		"$[]":                      "$[]",
+		`$["a]b"][]["c\"d"][][]`:   `$["a]b"][]["c\"d"][][]`,
+		`$["caf\u00e9"]["\x41\t"]`: `$["café"]["A\t"]`,
+		// Malformed paths, including what remains after a shell strips the quotes.
+		"": "", "rows": "", "$.rows": "", "$[rows]": "", "$[0]": "", "$['rows']": "", "$[`rows`]": "", "$[": "", `$["`: "",
+		`$["rows"`: "", `$["rows"]x`: "", `$["rows"] []`: "", `$["rows"]: array`: "", `$["bad\q"]`: "",
+	} {
+		got, err := canonicalSchemaPath(path)
+		if got != want || (err == nil) != (want != "") {
+			t.Errorf("canonicalSchemaPath(%q) = %q, %v; want %q", path, got, err, want)
+		}
+	}
+}
+
+func TestReadMMDBSchemaRejectsOversizedRecords(t *testing.T) {
+	elements := make(mmdbtype.Slice, 40000)
+	for i := range elements {
+		elements[i] = mmdbtype.Bool(true)
+	}
+	entries := make(mmdbtype.Map, 2000)
+	for i := range 2000 {
+		entries[mmdbtype.String(fmt.Sprint(i))] = mmdbtype.Bool(true)
+	}
+	for _, tc := range []struct {
+		name     string
+		record   mmdbtype.DataType
+		tooLarge bool
+	}{
+		// More array elements than the reader decodes for a single record.
+		{"reader limit", elements, false},
+		// Within the reader's limits, but 2,000 paths each repeat the 64 KiB key.
+		{"repeated long key", mmdbtype.Slice{mmdbtype.Map{mmdbtype.String(strings.Repeat("k", 64<<10)): entries}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeTestMMDB(t, "oversized", 4, testRecord{"192.0.2.0/24", tc.record})
+			_, err := readMMDBSchema(path, nil)
+			if err == nil || !strings.Contains(err.Error(), "decoding 192.0.2.0/24") || errors.Is(err, errSchemaTooLarge) != tc.tooLarge {
+				t.Errorf("readMMDBSchema error = %v, want structure too large: %t", err, tc.tooLarge)
 			}
 		})
 	}
@@ -262,6 +312,7 @@ func TestCompareErrors(t *testing.T) {
 		{"too many arguments", []string{valid, valid, valid}, "accepts 2 arg(s)"},
 		{"full without input", []string{"--full"}, "accepts between 1 and 2 arg(s)"},
 		{"full with extra input", []string{"--full", valid, valid, valid}, "accepts between 1 and 2 arg(s)"},
+		{"malformed exclusion", []string{"-x", "$[rows]", missing, valid}, `invalid --exclude path "$[rows]"`},
 		{"missing first file", []string{missing, valid}, missing},
 		{"invalid second file", []string{valid, invalid}, "invalid MaxMind DB"},
 	} {
@@ -286,19 +337,28 @@ func TestCompareRejectsDamagedRecords(t *testing.T) {
 		t.Fatal("missing fixture record")
 	}
 	// Leave the tree and metadata intact. Removing the string payload leaves
-	// an undecodable record; removing its header too leaves a dangling tree pointer.
+	// an undecodable record; removing its header too leaves a dangling tree
+	// pointer, which fails before anything is decoded.
 	for _, tc := range []struct {
 		name       string
 		headerTrim int
+		decoded    bool
 	}{
-		{"truncated record", 0},
-		{"missing record", 1},
+		{"truncated record", 0, true},
+		{"missing record", 1, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			damaged := slices.Concat(before[:len(before)-tc.headerTrim], after)
 			path := writeFile(t, t.TempDir(), "damaged.mmdb", string(damaged))
+			// The file still opens, so the failure comes from its record.
+			db, err := openMMDB(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			db.Close()
 			res := runMain(t, "", "compare", valid, path)
-			if res.exitCode != 1 || res.stdout != "" || !strings.Contains(res.stderr, "damaged.mmdb") {
+			if res.exitCode != 1 || res.stdout != "" || !strings.Contains(res.stderr, "damaged.mmdb") ||
+				strings.Contains(res.stderr, "decoding 192.0.2.0/24") != tc.decoded {
 				t.Errorf("unexpected compare result: %+v", res)
 			}
 		})
@@ -318,7 +378,6 @@ func TestCompareWriteError(t *testing.T) {
 			t.Errorf("writing report: got %v, want closed pipe error", err)
 		}
 	}
-	cmd.Flags().Bool("full", true, "")
 	if err := compareCmd.RunE(cmd, []string{right}); !errors.Is(err, io.ErrClosedPipe) {
 		t.Errorf("writing full structure: got %v, want closed pipe error", err)
 	}
