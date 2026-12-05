@@ -1016,7 +1016,7 @@ CLI 提供的功能如下：
 - GeoIP 数据格式转换（`convert`）
 - 查找 IP 或 CIDR 所在类别（`lookup`）
 - 去重和合并 IP 与 CIDR（`merge`）
-- 比较两个 MMDB 文件的记录结构（`compare`）
+- 比较两个 mmdb 文件的记录结构（`compare`）
 
 ### 总览
 
@@ -1032,7 +1032,7 @@ Available Commands:
   convert     Convert geoip data from one format to another by using config file
   help        Help about any command
   list        List all available input and output formats
-  lookup      Lookup specified IP or CIDR in specified lists
+  lookup      Lookup if specified IP or CIDR is in specified lists
   merge       Merge plaintext IP & CIDR from standard input, then print to standard output
 
 Flags:
@@ -1041,9 +1041,9 @@ Flags:
 Use "geoip [command] --help" for more information about a command.
 ```
 
-### 比较 MMDB 记录结构（`compare`）
+### 比较 mmdb 记录结构（`compare`）
 
-`geoip compare <first> <second>` 比较两个 MMDB 文件中所有记录的键和类型。两个参数均可使用本地文件路径或 HTTP(S) URL。它会合并不同记录和数组元素中出现的键，包括可选的嵌套字段；不比较字段值、数组长度或顺序、IP 网段和数据库元数据。
+`geoip compare <first> <second>` 比较两个 mmdb 文件中所有记录的键和类型，可用于在更换数据源或更新数据后确认记录结构是否发生变化。两个参数均可使用本地文件路径或 HTTP(S) URL。它会合并不同记录和数组元素中出现的键，包括可选的嵌套字段；不比较字段值、数组长度或顺序、记录对应的 IP 或 CIDR，以及数据库元数据。
 
 ```bash
 $ ./geoip compare old.mmdb https://example.com/new.mmdb
@@ -1052,17 +1052,33 @@ $ ./geoip compare old.mmdb https://example.com/new.mmdb
 - $["country_id"]: uint16
 + $["country_id"]: uint32
 + $["subdivisions"][]["iso_code"]: string
++ $["subdivisions"][]["names"]["zh-CN"]: string
 ```
 
-`$` 表示记录本身，`[]` 表示任意数组元素。`-` 和 `+` 分别标出仅在第一个或第二个文件中出现的路径和类型。结构相同时输出 `MMDB record structures are identical.`，退出状态为 `0`；结构不同或文件读取失败时退出状态非零。
+输出的每一行由路径和在该路径上出现过的类型组成：
 
-使用 `--full`（`-f`）可列出单个文件的完整结构。比较两个文件时，`--full` 也会列出两边共有的路径和类型，不加 `-` 或 `+` 前缀：
+- `$` 表示记录本身，`["键"]` 表示 map 中的键，`[]` 表示数组中的任意元素。键中的双引号、反斜杠和不可打印字符按 Go 字符串语法转义
+- 类型为 `map`、`array`、`string`、`bytes`、`bool`、`int32`、`uint16`、`uint32`、`uint64`、`uint128`、`float32` 或 `float64`，其中 `float32` 和 `float64` 分别对应 mmdb 格式的 float 和 double
+- 同一路径在不同记录中出现多种类型时，每种类型各占一行；始终为空的数组没有元素行
+- `-` 和 `+` 分别标出仅在第一个文件和仅在第二个文件中出现的路径和类型，`-` 行在前，`+` 行在后，各自按路径排序。类型发生变化的路径会同时出现在 `-` 行和 `+` 行中
+
+退出状态：
+
+- 结构相同时，输出 `MMDB record structures are identical.`，退出状态为 `0`
+- 结构不同时，差异输出到标准输出，`MMDB record structures differ` 输出到标准错误，退出状态为 `1`
+- 文件无法读取、文件损坏或参数无效时，标准输出没有内容，错误信息输出到标准错误，退出状态同样为 `1`
+
+使用 `--full`（`-f`）可列出单个文件的完整结构，此时可省略第二个参数。比较两个文件时，`--full` 也会列出两边共有的路径和类型，不加 `-` 或 `+` 前缀，差异行穿插其间；即使结构相同，也会列出完整结构，而不是输出上述提示：
 
 ```bash
 $ ./geoip compare --full old.mmdb
 $: map
 $["country_id"]: uint16
 $["iso_code"]: string
+$["subdivisions"]: array
+$["subdivisions"][]: map
+$["subdivisions"][]["names"]: map
+$["subdivisions"][]["names"]["en"]: string
 
 $ ./geoip compare --full old.mmdb new.mmdb
 --- old.mmdb
@@ -1071,13 +1087,32 @@ $: map
 - $["country_id"]: uint16
 + $["country_id"]: uint32
 $["iso_code"]: string
+$["subdivisions"]: array
+$["subdivisions"][]: map
++ $["subdivisions"][]["iso_code"]: string
+$["subdivisions"][]["names"]: map
+$["subdivisions"][]["names"]["en"]: string
++ $["subdivisions"][]["names"]["zh-CN"]: string
 ```
 
-使用 `--exclude`（`-x`）可在比较和显示时排除指定路径及其所有子路径。按输出中的路径原样填写（不含 `: 类型`），每个路径单独指定一次；不存在的路径不影响结果。如果剩余结构相同，命令将成功退出。例如：
+使用 `--exclude`（`-x`）可在比较和显示时排除指定路径及其所有子路径。按输出中的路径原样填写（不含 `: 类型`），每个路径需单独使用一次 `--exclude`；不存在的路径不影响结果。如果剩余结构相同，命令将成功退出。例如：
 
 ```bash
-$ ./geoip compare --exclude '$["country"]["names"]' --exclude '$["subdivisions"][]["names"]' old.mmdb new.mmdb
+$ ./geoip compare --exclude '$["country_id"]' --exclude '$["subdivisions"][]["names"]' old.mmdb new.mmdb
+--- old.mmdb
++++ new.mmdb
++ $["subdivisions"][]["iso_code"]: string
+
+$ ./geoip compare -x '$["country_id"]' -x '$["subdivisions"][]' old.mmdb new.mmdb
+MMDB record structures are identical.
 ```
+
+注意事项：
+
+- 路径必须连同其中的双引号完整传入，格式不正确的路径会报错。在 bash、zsh 等 shell 中用单引号包裹路径；在 Windows 的 cmd 中写作 `"$[\"country_id\"]"`
+- 路径只能精确匹配，不支持通配符。排除 `$["subdivisions"][]` 会排除数组元素及其所有子路径，但保留 `$["subdivisions"]: array`
+- 远程文件会完整下载到内存后再读取。每条不重复的记录都会被解码，较大的数据库（如 GeoLite2-City）可能需要十几秒
+- 为避免损坏或恶意构造的文件耗尽内存，嵌套过深或体积过大的记录会被拒绝并报错；单个文件的全部路径文本合计超过 64 MiB 时同样报错
 
 ### 列出支持的 `input` 和 `output` 格式（`list`）
 
