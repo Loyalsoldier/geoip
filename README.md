@@ -1043,12 +1043,12 @@ Use "geoip [command] --help" for more information about a command.
 
 ### 比较 MMDB 记录结构（`compare`）
 
-`geoip compare <first.mmdb> <second.mmdb>` 比较两个本地 MMDB 文件中所有记录的键和类型。它会合并不同记录和数组元素中出现的键，包括可选的嵌套字段；不比较字段值、数组长度或顺序、IP 网段和数据库元数据。
+`geoip compare <first> <second>` 比较两个 MMDB 文件中所有记录的键和类型。两个参数均可使用本地文件路径或 HTTP(S) URL。它会合并不同记录和数组元素中出现的键，包括可选的嵌套字段；不比较字段值、数组长度或顺序、IP 网段和数据库元数据。
 
 ```bash
-$ ./geoip compare old.mmdb new.mmdb
+$ ./geoip compare old.mmdb https://example.com/new.mmdb
 --- old.mmdb
-+++ new.mmdb
++++ https://example.com/new.mmdb
 - $["country_id"]: uint16
 + $["country_id"]: uint32
 + $["subdivisions"][]["iso_code"]: string
