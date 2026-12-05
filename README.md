@@ -1027,6 +1027,7 @@ Usage:
   geoip [command]
 
 Available Commands:
+  compare     Compare the complete record structures of two MaxMind MMDB files
   convert     Convert geoip data from one format to another by using config file
   help        Help about any command
   list        List all available input and output formats
