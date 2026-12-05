@@ -19,6 +19,7 @@ import (
 
 func init() {
 	rootCmd.AddCommand(compareCmd)
+	compareCmd.Flags().StringArrayP("exclude", "x", nil, `Exclude a schema path and its descendants, e.g. '$["country"]["names"]' (repeatable)`)
 }
 
 var compareCmd = &cobra.Command{
@@ -32,11 +33,16 @@ structures differ, print the differences and exit with a nonzero status.`,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		first, err := readMMDBSchema(args[0])
+		paths, _ := cmd.Flags().GetStringArray("exclude")
+		excluded := make(map[string]struct{}, len(paths))
+		for _, path := range paths {
+			excluded[path] = struct{}{}
+		}
+		first, err := readMMDBSchema(args[0], excluded)
 		if err != nil {
 			return fmt.Errorf("reading %q: %w", args[0], err)
 		}
-		second, err := readMMDBSchema(args[1])
+		second, err := readMMDBSchema(args[1], excluded)
 		if err != nil {
 			return fmt.Errorf("reading %q: %w", args[1], err)
 		}
@@ -61,17 +67,20 @@ structures differ, print the differences and exit with a nonzero status.`,
 // Quoted map keys cannot collide with array steps, which have no index.
 type mmdbSchema map[string]struct{}
 
-func (s mmdbSchema) observe(path string, value mmdbtype.DataType) {
+func (s mmdbSchema) observe(path string, value mmdbtype.DataType, excluded map[string]struct{}) {
+	if _, skip := excluded[path]; skip {
+		return
+	}
 	kind := strings.ToLower(reflect.Indirect(reflect.ValueOf(value)).Type().Name())
 	switch v := value.(type) {
 	case mmdbtype.Map:
 		for k, child := range v {
-			s.observe(path+"["+strconv.Quote(string(k))+"]", child)
+			s.observe(path+"["+strconv.Quote(string(k))+"]", child, excluded)
 		}
 	case mmdbtype.Slice:
 		kind = "array"
 		for _, child := range v {
-			s.observe(path+"[]", child)
+			s.observe(path+"[]", child, excluded)
 		}
 	}
 	s[path+": "+kind] = struct{}{}
@@ -102,7 +111,7 @@ func openMMDB(source string) (*maxminddb.Reader, error) {
 	return maxminddb.Open(source)
 }
 
-func readMMDBSchema(source string) (mmdbSchema, error) {
+func readMMDBSchema(source string, excluded map[string]struct{}) (mmdbSchema, error) {
 	db, err := openMMDB(source)
 	if err != nil {
 		return nil, err
@@ -122,7 +131,7 @@ func readMMDBSchema(source string) (mmdbSchema, error) {
 		if err != nil {
 			return nil, fmt.Errorf("decoding %s: %w", record.Prefix(), err)
 		}
-		schema.observe("$", value)
+		schema.observe("$", value, excluded)
 		seen[record.Offset()] = struct{}{}
 	}
 	return schema, nil

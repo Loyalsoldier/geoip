@@ -71,7 +71,7 @@ func TestReadMMDBSchema(t *testing.T) {
 		testRecord{"2001:db8::/32", mmdbtype.Map{"": mmdbtype.Map{}, "[]": mmdbtype.Slice{}}},
 		testRecord{"3000::/16", mmdbtype.String("")},
 	)
-	got, err := readMMDBSchema(path)
+	got, err := readMMDBSchema(path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
