@@ -8,6 +8,8 @@ import (
 	"maps"
 	"math/big"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -218,5 +220,38 @@ func TestCompareWriteError(t *testing.T) {
 		if err := compareCmd.RunE(cmd, []string{left, second}); !errors.Is(err, io.ErrClosedPipe) {
 			t.Errorf("writing report: got %v, want closed pipe error", err)
 		}
+	}
+}
+
+func TestCompareRemoteURL(t *testing.T) {
+	local := writeTestMMDB(t, "local", 4, testRecord{"192.0.2.0/24", mmdbtype.Map{"k": mmdbtype.String("v")}})
+	data, err := os.ReadFile(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/db.mmdb":
+			w.Write(data)
+		case "/bad.mmdb":
+			w.Write([]byte("not a database"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	if res := runMain(t, "", "compare", local, srv.URL+"/db.mmdb"); res.exitCode != 0 {
+		t.Errorf("remote compare failed: %+v", res)
+	}
+	upper := strings.Replace(srv.URL, "http://", "HTTP://", 1)
+	if res := runMain(t, "", "compare", upper+"/db.mmdb", local); res.exitCode != 0 {
+		t.Errorf("uppercase scheme compare failed: %+v", res)
+	}
+	if res := runMain(t, "", "compare", local, srv.URL+"/missing.mmdb"); res.exitCode != 1 || !strings.Contains(res.stderr, "404") {
+		t.Errorf("expected 404 error: %+v", res)
+	}
+	if res := runMain(t, "", "compare", local, srv.URL+"/bad.mmdb"); res.exitCode != 1 || !strings.Contains(res.stderr, "invalid MaxMind DB") {
+		t.Errorf("expected invalid DB error: %+v", res)
 	}
 }

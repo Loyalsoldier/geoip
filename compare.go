@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Loyalsoldier/geoip/lib"
 	"github.com/maxmind/mmdbwriter/mmdbtype"
 	"github.com/oschwald/maxminddb-golang/v2"
 	"github.com/spf13/cobra"
@@ -21,10 +22,10 @@ func init() {
 }
 
 var compareCmd = &cobra.Command{
-	Use:   "compare <first.mmdb> <second.mmdb>",
+	Use:   "compare <first.mmdb|URL> <second.mmdb|URL>",
 	Short: "Compare the record structures of two MMDB files",
 	Long: `Compare all observed record keys and MMDB types, including nested maps and array
-elements. Values, IP networks, and database metadata are not compared. If the
+elements. Each argument may be a local path or an HTTP(S) URL. Values, IP networks, and database metadata are not compared. If the
 structures differ, print the differences and exit with a nonzero status.`,
 	Args:          cobra.ExactArgs(2),
 	SilenceUsage:  true,
@@ -89,7 +90,16 @@ func (s mmdbSchema) writeOnly(w io.Writer, other mmdbSchema, prefix string) {
 }
 
 func readMMDBSchema(path string) (mmdbSchema, error) {
-	db, err := maxminddb.Open(path)
+	var db *maxminddb.Reader
+	var err error
+	if lower := strings.ToLower(path); strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		var content []byte
+		if content, err = lib.GetRemoteURLContent(path); err == nil {
+			db, err = maxminddb.OpenBytes(content)
+		}
+	} else {
+		db, err = maxminddb.Open(path)
+	}
 	if err != nil {
 		return nil, err
 	}
