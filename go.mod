@@ -11,7 +11,7 @@ require (
 	github.com/sagernet/sing-box v1.14.6
 	github.com/spf13/cobra v1.10.2
 	github.com/tailscale/hujson v0.0.0-20261128205455-cb690bbf4833
-	github.com/tidwall/gjson v1.20.7
+	github.com/tidwall/gjson v1.21.0
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v2 v2.4.0
