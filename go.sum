@@ -62,10 +62,10 @@ github.com/oschwald/maxminddb-golang/v2 v2.9.1/go.mod h1:2hxnjBWl4k944SMuyOImUAW
 github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/russross/blackfriday/v2 v2.1.0/go.mod h1:+Rmxgy9KzJVeS9/2gXHxylqXiyQDYRxCVz55jmeOWTM=
-github.com/sagernet/sing v0.9.7-0.20261127131305-db09250ecaed h1:gqJ4tOSPOhEwSU7hPrjojkLjAIJGS4FUMmsvcJb51JU=
-github.com/sagernet/sing v0.9.7-0.20261127131305-db09250ecaed/go.mod h1:K3Owt3xPhHugvlnlPPxZJ/exXdaJfEPOTNorGk4AXjo=
-github.com/sagernet/sing-box v1.14.6 h1:pujdpYpJ3rT7zmmJBApg0AxLQVibsL3SmeaCUAvp9MM=
-github.com/sagernet/sing-box v1.14.6/go.mod h1:mMV2o1DaWHlK1Xpso8k48xCnvEL2Xe5BbbU99uatl/A=
+github.com/sagernet/sing v0.9.7-0.20261130041537-fdbcdfd4788f h1:RulJqs59FFyEs2pPprr1++pseyFbg/FEasLPAmq6ap4=
+github.com/sagernet/sing v0.9.7-0.20261130041537-fdbcdfd4788f/go.mod h1:K3Owt3xPhHugvlnlPPxZJ/exXdaJfEPOTNorGk4AXjo=
+github.com/sagernet/sing-box v1.14.7 h1:CUyKmi6yuSNXJlK+F5pANVZf2c3xS7Sv+CaXhVZ5PQE=
+github.com/sagernet/sing-box v1.14.7/go.mod h1:5ETzVU42eo8LVFO9/LmLK59BrMr0zRcwz+6aKgQII8E=
 github.com/samber/lo v1.53.0 h1:t975lj2py4kJPQ6haz1QMgtId2gtmfktACxIXArw3HM=
 github.com/samber/lo v1.53.0/go.mod h1:4+MXEGsJzbKGaUEQFKBq2xtfuznW9oz/WrgyzMzRoM0=
 github.com/sirupsen/logrus v1.9.4 h1:TsZE7l11zFCLZnZ+teH4Umoq5BhEIfIzfRDZ1Uzql2w=
