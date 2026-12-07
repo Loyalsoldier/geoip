@@ -180,12 +180,12 @@ func TestMMDBInInput(t *testing.T) {
 			wantErr: "[type ipinfoCountryMMDB | action add] no entry is generated",
 		},
 		{
-			name: "not a MMDB file", newFn: NewGeoLite2CountryMMDBIn, db: []byte("not a mmdb"), action: lib.ActionAdd,
-			wantErr: "[type maxmindMMDB | action add]",
+			name: "not an MMDB file", newFn: NewGeoLite2CountryMMDBIn, db: []byte("not a mmdb"), action: lib.ActionAdd,
+			wantErr: "invalid MaxMind DB file",
 		},
 		{
 			name: "corrupted MMDB file", newFn: NewGeoLite2CountryMMDBIn, db: corruptMMDB(t, geoip2DB), action: lib.ActionAdd,
-			wantErr: "[type maxmindMMDB | action add]",
+			wantErr: "data separator",
 		},
 		{
 			name:  "maxmind record of unexpected schema",
@@ -194,7 +194,7 @@ func TestMMDBInInput(t *testing.T) {
 				"country": mmdbtype.Map{"iso_code": mmdbtype.Uint32(1)},
 			}}),
 			action:  lib.ActionAdd,
-			wantErr: "[type maxmindMMDB | action add]",
+			wantErr: "iso_code",
 		},
 		{
 			name:  "ipinfo record of unexpected schema",
@@ -203,7 +203,7 @@ func TestMMDBInInput(t *testing.T) {
 				"country_code": mmdbtype.Uint32(1),
 			}}),
 			action:  lib.ActionAdd,
-			wantErr: "[type ipinfoCountryMMDB | action add]",
+			wantErr: "country_code",
 		},
 	}
 
@@ -310,4 +310,19 @@ func TestMMDBInGenerateEntriesUnsupportedType(t *testing.T) {
 		t.Fatalf("Input error = %v, want it to wrap %v", err, lib.ErrNotSupportedFormat)
 	}
 	assertError(t, err, "[type unsupported | action add]")
+}
+
+func TestMMDBInGenerateEntriesFinalizedEntry(t *testing.T) {
+	db := buildMMDB(t, "GeoLite2-Country", mmdbRecord{"1.0.0.0/24", mmdbCountry("CN")})
+	entry := newEntryWith(t, "CN", "192.0.2.0/24")
+	if _, err := entry.GetIPv4Set(); err != nil { // Reading the set finalizes the entry.
+		t.Fatal(err)
+	}
+
+	entries := map[string]lib.Entry{"CN": entry}
+	g := &geolite2_country_mmdb_in{Type: TypeGeoLite2CountryMMDBIn}
+	if err := g.generateEntries(db, entries); !errors.Is(err, lib.ErrFinalEntry) {
+		t.Fatalf("generateEntries error = %v, want %v", err, lib.ErrFinalEntry)
+	}
+	assertEntries(t, entries, map[string][]string{"CN": {"192.0.2.0/24"}})
 }

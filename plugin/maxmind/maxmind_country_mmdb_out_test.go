@@ -2,6 +2,7 @@ package maxmind
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -100,7 +101,7 @@ func TestMMDBOutOutput(t *testing.T) {
 		typ            string
 		source         []byte
 		entries        map[string][]string
-		modify         func(*geolite2_country_mmdb_out)
+		modify         func(*testing.T, *geolite2_country_mmdb_out)
 		wantDBType     string
 		wantDBDesc     string
 		wantLanguages  []string
@@ -209,7 +210,7 @@ func TestMMDBOutOutput(t *testing.T) {
 			name:    "only ipv4",
 			typ:     TypeGeoLite2CountryMMDBOut,
 			entries: map[string][]string{"CN": {"1.0.0.0/24", "2001:db8::/32"}, "US": {"3.0.0.0/24"}},
-			modify:  func(g *geolite2_country_mmdb_out) { g.OnlyIPType = lib.IPv4 },
+			modify:  func(_ *testing.T, g *geolite2_country_mmdb_out) { g.OnlyIPType = lib.IPv4 },
 			want: map[string]any{
 				"1.0.0.0/24": wantCountryRecord("CN"),
 				"3.0.0.0/24": wantCountryRecord("US"),
@@ -219,7 +220,7 @@ func TestMMDBOutOutput(t *testing.T) {
 			name:    "only ipv6",
 			typ:     TypeGeoLite2CountryMMDBOut,
 			entries: map[string][]string{"CN": {"1.0.0.0/24", "2001:db8::/32"}, "US": {"2001:4860::/32"}},
-			modify:  func(g *geolite2_country_mmdb_out) { g.OnlyIPType = lib.IPv6 },
+			modify:  func(_ *testing.T, g *geolite2_country_mmdb_out) { g.OnlyIPType = lib.IPv6 },
 			want: map[string]any{
 				"2001:db8::/32":  wantCountryRecord("CN"),
 				"2001:4860::/32": wantCountryRecord("US"),
@@ -229,7 +230,7 @@ func TestMMDBOutOutput(t *testing.T) {
 			name:    "wanted list",
 			typ:     TypeGeoLite2CountryMMDBOut,
 			entries: outputEntries,
-			modify:  func(g *geolite2_country_mmdb_out) { g.Want = []string{" us ", "missing", "de"} },
+			modify:  func(_ *testing.T, g *geolite2_country_mmdb_out) { g.Want = []string{" us ", "missing", "de"} },
 			want: map[string]any{
 				"2.0.0.0/24": wantCountryRecord("DE"),
 				"3.0.0.0/24": wantCountryRecord("US"),
@@ -239,14 +240,14 @@ func TestMMDBOutOutput(t *testing.T) {
 			name:    "excluded list",
 			typ:     TypeGeoLite2CountryMMDBOut,
 			entries: outputEntries,
-			modify:  func(g *geolite2_country_mmdb_out) { g.Exclude = []string{" cn ", "zz"} },
+			modify:  func(_ *testing.T, g *geolite2_country_mmdb_out) { g.Exclude = []string{" cn ", "zz"} },
 			want: map[string]any{
 				"2.0.0.0/24": wantCountryRecord("DE"),
 				"3.0.0.0/24": wantCountryRecord("US"),
 			},
 		},
 		{
-			name:    "latter list overwrites former one in alphabetical order",
+			name:    "later list in alphabetical order wins",
 			typ:     TypeGeoLite2CountryMMDBOut,
 			entries: map[string][]string{"CN": {"1.0.0.0/23"}, "US": {"1.0.1.0/24"}},
 			want: map[string]any{
@@ -255,10 +256,10 @@ func TestMMDBOutOutput(t *testing.T) {
 			},
 		},
 		{
-			name:    "overwrite list is written at last",
+			name:    "overwrite list is written last",
 			typ:     TypeGeoLite2CountryMMDBOut,
 			entries: map[string][]string{"CN": {"1.0.0.0/23"}, "US": {"1.0.1.0/24"}},
-			modify:  func(g *geolite2_country_mmdb_out) { g.Overwrite = []string{"cn"} },
+			modify:  func(_ *testing.T, g *geolite2_country_mmdb_out) { g.Overwrite = []string{"cn"} },
 			want: map[string]any{
 				"1.0.0.0/23": wantCountryRecord("CN"),
 			},
@@ -267,7 +268,7 @@ func TestMMDBOutOutput(t *testing.T) {
 			name:    "order of wanted list takes precedence over overwrite list",
 			typ:     TypeGeoLite2CountryMMDBOut,
 			entries: map[string][]string{"CN": {"1.0.0.0/23"}, "US": {"1.0.1.0/24"}},
-			modify: func(g *geolite2_country_mmdb_out) {
+			modify: func(_ *testing.T, g *geolite2_country_mmdb_out) {
 				g.Want = []string{"cn", "us"}
 				g.Overwrite = []string{"cn"}
 			},
@@ -286,14 +287,14 @@ func TestMMDBOutOutput(t *testing.T) {
 			name:       "no file is written when wanted entries are not found",
 			typ:        TypeGeoLite2CountryMMDBOut,
 			entries:    outputEntries,
-			modify:     func(g *geolite2_country_mmdb_out) { g.Want = []string{"missing"} },
+			modify:     func(_ *testing.T, g *geolite2_country_mmdb_out) { g.Want = []string{"missing"} },
 			wantNoFile: true,
 		},
 		{
 			name:       "no file is written when all entries are excluded",
 			typ:        TypeGeoLite2CountryMMDBOut,
 			entries:    map[string][]string{"CN": {"1.0.0.0/24"}},
-			modify:     func(g *geolite2_country_mmdb_out) { g.Exclude = []string{"cn"} },
+			modify:     func(_ *testing.T, g *geolite2_country_mmdb_out) { g.Exclude = []string{"cn"} },
 			wantNoFile: true,
 		},
 		{
@@ -320,41 +321,41 @@ func TestMMDBOutOutput(t *testing.T) {
 			typ:     TypeGeoLite2CountryMMDBOut,
 			source:  []byte("not a mmdb"),
 			entries: outputEntries,
-			wantErr: "[type maxmindMMDB | action output] ",
+			wantErr: "invalid MaxMind DB file",
 		},
 		{
 			name:    "missing source",
 			typ:     TypeGeoLite2CountryMMDBOut,
 			entries: outputEntries,
-			modify:  func(g *geolite2_country_mmdb_out) { g.SourceMMDBURI = missingFile(t) },
+			modify:  func(t *testing.T, g *geolite2_country_mmdb_out) { g.SourceMMDBURI = missingFile(t) },
 			wantErr: "not-exist",
 		},
 		{
 			name:    "entry without prefix of the wanted ip type",
 			typ:     TypeGeoLite2CountryMMDBOut,
 			entries: map[string][]string{"CN": {"2001:db8::/32"}},
-			modify:  func(g *geolite2_country_mmdb_out) { g.OnlyIPType = lib.IPv4 },
+			modify:  func(_ *testing.T, g *geolite2_country_mmdb_out) { g.OnlyIPType = lib.IPv4 },
 			wantErr: "[type maxmindMMDB | action output] entry CN has no prefix",
 		},
 		{
 			name:    "output dir is a file",
 			typ:     TypeGeoLite2CountryMMDBOut,
 			entries: outputEntries,
-			modify: func(g *geolite2_country_mmdb_out) {
-				g.OutputDir = filepath.Join(writeTempFile(t, "file", nil), "sub")
+			modify: func(t *testing.T, g *geolite2_country_mmdb_out) {
+				g.OutputDir = writeTempFile(t, "file", nil)
 			},
-			wantErr: "[type maxmindMMDB | action output] ",
+			wantErr: "[type maxmindMMDB | action output] mkdir ",
 		},
 		{
 			name:    "output file is a directory",
 			typ:     TypeGeoLite2CountryMMDBOut,
 			entries: outputEntries,
-			modify: func(g *geolite2_country_mmdb_out) {
-				if err := os.Mkdir(filepath.Join(g.OutputDir, g.OutputName), 0755); err != nil {
+			modify: func(t *testing.T, g *geolite2_country_mmdb_out) {
+				if err := os.MkdirAll(filepath.Join(g.OutputDir, g.OutputName), 0755); err != nil {
 					t.Fatal(err)
 				}
 			},
-			wantErr: "[type maxmindMMDB | action output] ",
+			wantErr: "[type maxmindMMDB | action output] open ",
 		},
 	}
 
@@ -369,14 +370,8 @@ func TestMMDBOutOutput(t *testing.T) {
 			if tt.source != nil {
 				g.SourceMMDBURI = writeTempFile(t, "source.mmdb", tt.source)
 			}
-			if tt.wantErr != "" && tt.modify != nil {
-				// some error cases need the output directory to exist
-				if err := os.MkdirAll(g.OutputDir, 0755); err != nil {
-					t.Fatal(err)
-				}
-			}
 			if tt.modify != nil {
-				tt.modify(g)
+				tt.modify(t, g)
 			}
 
 			err := g.Output(newContainerWith(t, tt.entries))
@@ -439,7 +434,7 @@ func TestMMDBOutFilterAndSortList(t *testing.T) {
 		{name: "wanted list ignores overwrite list", want: []string{"us", "cn"}, overwrite: []string{"us", "jp"}, expected: []string{"US", "CN"}},
 		{name: "wanted list fully excluded", want: []string{"us"}, exclude: []string{"us"}, expected: []string{}},
 		{name: "excluded list", exclude: []string{"jp", " cn "}, expected: []string{"DE", "US"}},
-		{name: "overwrite list at last in its order", overwrite: []string{" us ", "cn"}, expected: []string{"DE", "JP", "US", "CN"}},
+		{name: "overwrite list comes last in its given order", overwrite: []string{" us ", "cn"}, expected: []string{"DE", "JP", "US", "CN"}},
 		{name: "overwrite list without excluded", overwrite: []string{"us", "cn"}, exclude: []string{"us", "de"}, expected: []string{"JP", "CN"}},
 		{name: "overwrite list with missing entry", overwrite: []string{"missing"}, expected: []string{"CN", "DE", "JP", "US", "MISSING"}},
 		{name: "everything excluded", exclude: []string{"cn", "de", "jp", "us"}, expected: []string{}},
@@ -505,30 +500,39 @@ func TestMMDBOutWriteFile(t *testing.T) {
 	t.Run("overwrites existing file", func(t *testing.T) {
 		g := &geolite2_country_mmdb_out{Type: TypeGeoLite2CountryMMDBOut, OutputDir: t.TempDir()}
 		path := filepath.Join(g.OutputDir, "out.mmdb")
-		if err := os.WriteFile(path, []byte("stale content which must be truncated"), 0644); err != nil {
-			t.Fatal(err)
-		}
-
 		writer := newTestMMDBWriter(t)
 		if err := g.marshalData(writer, newEntryWith(t, "CN", "1.0.0.0/24"), nil); err != nil {
+			t.Fatal(err)
+		}
+		wantSize, err := writer.WriteTo(io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, make([]byte, wantSize+1), 0644); err != nil {
 			t.Fatal(err)
 		}
 		if err := g.writeFile("out.mmdb", writer); err != nil {
 			t.Fatal(err)
 		}
 
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Size() != wantSize {
+			t.Fatalf("file size = %d, want %d after truncation", info.Size(), wantSize)
+		}
 		_, networks := readMMDB(t, path)
 		assertMMDBNetworks(t, networks, map[string]any{"1.0.0.0/24": wantCountryRecord("CN")})
 	})
 
-	t.Run("write error", func(t *testing.T) {
-		// Writing to /dev/full always fails with "no space left on device"
-		if _, err := os.Stat("/dev/full"); err != nil {
-			t.Skip("/dev/full is not available")
+	t.Run("writer error", func(t *testing.T) {
+		// mmdbwriter validates the record size when serializing the tree.
+		writer, err := mmdbwriter.New(mmdbwriter.Options{RecordSize: 16})
+		if err != nil {
+			t.Fatal(err)
 		}
-		g := &geolite2_country_mmdb_out{Type: TypeGeoLite2CountryMMDBOut, OutputDir: "/dev"}
-		if err := g.writeFile("full", newTestMMDBWriter(t)); err == nil {
-			t.Fatal("expected an error, got nil")
-		}
+		g := &geolite2_country_mmdb_out{OutputDir: t.TempDir()}
+		assertError(t, g.writeFile("out.mmdb", writer), "unsupported record size")
 	})
 }
