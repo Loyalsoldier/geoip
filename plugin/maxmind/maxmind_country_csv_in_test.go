@@ -22,7 +22,7 @@ const (
 	countryIPv4CSV = `network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,is_anycast
 1.0.0.0/24,1814991,1814991,,0,0,
 1.0.2.0/23, 1814991 ,6252001,,0,0,
-8.8.8.0/24,,6252001,,0,0,
+8.8.8.0/24,,6252001,1861060,0,0,
 9.9.9.0/24,,,1861060,0,0,
 5.5.5.0/24,6255148,2921044,,0,0,
 6.6.6.0/24,6255148,,,0,0,

@@ -29,7 +29,7 @@ var mmdbOutputConstructors = []struct {
 // shared by MaxMind and DB-IP country databases. The names in Persian and
 // Korean are only available in DB-IP databases.
 var sourceGeoIP2Records = []mmdbRecord{
-	// country with continent
+	// The primary country takes precedence over both fallbacks.
 	{"1.0.0.0/24", mmdbtype.Map{
 		"continent": mmdbtype.Map{
 			"names":      mmdbNames(map[string]string{"en": "Asia", "zh-CN": "亚洲", "fa": "آسیا", "ko": "아시아"}),
@@ -41,6 +41,8 @@ var sourceGeoIP2Records = []mmdbRecord{
 			"iso_code":   mmdbtype.String(" cn "),
 			"geoname_id": mmdbtype.Uint32(1814991),
 		},
+		"registered_country":  mmdbtype.Map{"iso_code": mmdbtype.String("FR")},
+		"represented_country": mmdbtype.Map{"iso_code": mmdbtype.String("GB")},
 	}},
 	// only the first record of a country is used
 	{"1.0.1.0/24", mmdbtype.Map{
@@ -75,7 +77,7 @@ var sourceGeoIP2Records = []mmdbRecord{
 	{"3.0.1.0/24", mmdbtype.Map{
 		"registered_country": mmdbtype.Map{"iso_code": mmdbtype.String("US"), "geoname_id": mmdbtype.Uint32(1)},
 	}},
-	// represented country is used when both of country and registered country are absent
+	// represented country is used when both country and registered country are absent
 	{"4.0.0.0/24", mmdbtype.Map{
 		"represented_country": mmdbtype.Map{
 			"names":                mmdbNames(map[string]string{"en": "Japan", "ja": "日本", "fa": "ژاپن"}),

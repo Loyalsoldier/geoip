@@ -269,12 +269,11 @@ func TestMMDBOutOutput(t *testing.T) {
 			typ:     TypeGeoLite2CountryMMDBOut,
 			entries: map[string][]string{"CN": {"1.0.0.0/23"}, "US": {"1.0.1.0/24"}},
 			modify: func(_ *testing.T, g *geolite2_country_mmdb_out) {
-				g.Want = []string{"cn", "us"}
-				g.Overwrite = []string{"cn"}
+				g.Want = []string{"us", "cn"}
+				g.Overwrite = []string{"us"}
 			},
 			want: map[string]any{
-				"1.0.0.0/24": wantCountryRecord("CN"),
-				"1.0.1.0/24": wantCountryRecord("US"),
+				"1.0.0.0/23": wantCountryRecord("CN"),
 			},
 		},
 
@@ -468,32 +467,38 @@ func newTestMMDBWriter(t *testing.T) *mmdbwriter.Tree {
 }
 
 func TestMMDBOutMarshalDataErrors(t *testing.T) {
-	tests := []struct {
-		name    string
-		typ     string
-		source  string
-		entry   lib.Entry
-		wantErr error
+	for _, tt := range []struct {
+		name   string
+		source string
 	}{
-		{name: "unsupported type without source", typ: "unsupported", entry: newEntryWith(t, "CN", "1.0.0.0/24"), wantErr: lib.ErrNotSupportedFormat},
-		{name: "unsupported type with source", typ: "unsupported", source: "source.mmdb", entry: newEntryWith(t, "CN", "1.0.0.0/24"), wantErr: lib.ErrNotSupportedFormat},
-		{name: "entry without prefix", typ: TypeGeoLite2CountryMMDBOut, entry: lib.NewEntry("CN")},
-		// 2002::/16 is an alias of the IPv4 networks in MMDB files, which is not allowed to be inserted
-		{name: "aliased network", typ: TypeGeoLite2CountryMMDBOut, entry: newEntryWith(t, "CN", "2002::/16")},
-	}
-
-	for _, tt := range tests {
+		{"unsupported type without source", ""},
+		{"unsupported type with source", "source.mmdb"},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			g := &geolite2_country_mmdb_out{Type: tt.typ, SourceMMDBURI: tt.source}
-			err := g.marshalData(newTestMMDBWriter(t), tt.entry, nil)
-			if err == nil {
-				t.Fatal("expected an error, got nil")
-			}
-			if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
-				t.Fatalf("error = %v, want %v", err, tt.wantErr)
+			g := &geolite2_country_mmdb_out{Type: "unsupported", SourceMMDBURI: tt.source}
+			err := g.marshalData(newTestMMDBWriter(t), newEntryWith(t, "CN", "1.0.0.0/24"), nil)
+			if !errors.Is(err, lib.ErrNotSupportedFormat) {
+				t.Fatalf("error = %v, want %v", err, lib.ErrNotSupportedFormat)
 			}
 		})
 	}
+
+	g := &geolite2_country_mmdb_out{Type: TypeGeoLite2CountryMMDBOut}
+	t.Run("entry without prefix", func(t *testing.T) {
+		err := g.marshalData(newTestMMDBWriter(t), lib.NewEntry("CN"), nil)
+		assertError(t, err, "entry CN has no prefix")
+	})
+	t.Run("aliased network", func(t *testing.T) {
+		const cidr = "2002:db8::/32"
+		err := g.marshalData(newTestMMDBWriter(t), newEntryWith(t, "CN", cidr), nil)
+		alias, ok := errors.AsType[*mmdbwriter.AliasedNetworkError](err)
+		if !ok {
+			t.Fatalf("expected AliasedNetworkError, got %v", err)
+		}
+		if alias.InsertedNetwork.String() != cidr || alias.AliasedNetwork.String() != "2002::/16" {
+			t.Fatalf("inserted %s into %s, want %s into 2002::/16", alias.InsertedNetwork, alias.AliasedNetwork, cidr)
+		}
+	})
 }
 
 func TestMMDBOutWriteFile(t *testing.T) {
