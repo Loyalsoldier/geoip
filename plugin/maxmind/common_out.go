@@ -45,26 +45,16 @@ type ipInfoLite struct {
 //
 // Reference: https://github.com/oschwald/geoip2-golang/blob/v2.5.0/models.go
 type dbipLanguageNames struct {
-	// German localized name
-	German string `json:"de,omitzero" maxminddb:"de,maxsize:1024"`
-	// English localized name
-	English string `json:"en,omitzero" maxminddb:"en,maxsize:1024"`
-	// Spanish localized name
-	Spanish string `json:"es,omitzero" maxminddb:"es,maxsize:1024"`
-	// Persian localized name
-	Persian string `json:"fa,omitzero" maxminddb:"fa,maxsize:1024"`
-	// French localized name
-	French string `json:"fr,omitzero" maxminddb:"fr,maxsize:1024"`
-	// Japanese localized name
-	Japanese string `json:"ja,omitzero" maxminddb:"ja,maxsize:1024"`
-	// Korean localized name
-	Korean string `json:"ko,omitzero" maxminddb:"ko,maxsize:1024"`
-	// BrazilianPortuguese localized name (pt-BR)
+	German              string `json:"de,omitzero"    maxminddb:"de,maxsize:1024"`
+	English             string `json:"en,omitzero"    maxminddb:"en,maxsize:1024"`
+	Spanish             string `json:"es,omitzero"    maxminddb:"es,maxsize:1024"`
+	Persian             string `json:"fa,omitzero"    maxminddb:"fa,maxsize:1024"`
+	French              string `json:"fr,omitzero"    maxminddb:"fr,maxsize:1024"`
+	Japanese            string `json:"ja,omitzero"    maxminddb:"ja,maxsize:1024"`
+	Korean              string `json:"ko,omitzero"    maxminddb:"ko,maxsize:1024"`
 	BrazilianPortuguese string `json:"pt-BR,omitzero" maxminddb:"pt-BR,maxsize:1024"`
-	// Russian localized name
-	Russian string `json:"ru,omitzero" maxminddb:"ru,maxsize:1024"`
-	// SimplifiedChinese localized name (zh-CN)
-	SimplifiedChinese string `json:"zh-CN,omitzero" maxminddb:"zh-CN,maxsize:1024"`
+	Russian             string `json:"ru,omitzero"    maxminddb:"ru,maxsize:1024"`
+	SimplifiedChinese   string `json:"zh-CN,omitzero" maxminddb:"zh-CN,maxsize:1024"`
 }
 
 func (d dbipLanguageNames) HasData() bool {
