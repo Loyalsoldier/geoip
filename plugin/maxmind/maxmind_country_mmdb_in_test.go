@@ -190,18 +190,20 @@ func TestMMDBInInput(t *testing.T) {
 		{
 			name:  "maxmind record of unexpected schema",
 			newFn: NewGeoLite2CountryMMDBIn,
-			db: buildMMDB(t, "GeoLite2-Country", mmdbRecord{"1.0.0.0/24", mmdbtype.Map{
-				"country": mmdbtype.Map{"iso_code": mmdbtype.Uint32(1)},
-			}}),
+			db: buildMMDB(t, "GeoLite2-Country",
+				mmdbRecord{"1.0.0.0/24", mmdbCountry("CN")},
+				mmdbRecord{"2.0.0.0/24", mmdbtype.Map{"country": mmdbtype.Map{"iso_code": mmdbtype.Uint32(1)}}},
+			),
 			action:  lib.ActionAdd,
 			wantErr: "iso_code",
 		},
 		{
 			name:  "ipinfo record of unexpected schema",
 			newFn: NewIPInfoCountryMMDBIn,
-			db: buildMMDB(t, "IPInfo-Lite", mmdbRecord{"1.0.0.0/24", mmdbtype.Map{
-				"country_code": mmdbtype.Uint32(1),
-			}}),
+			db: buildMMDB(t, "IPInfo-Lite",
+				mmdbRecord{"1.0.0.0/24", mmdbIPInfo("CN")},
+				mmdbRecord{"2.0.0.0/24", mmdbtype.Map{"country_code": mmdbtype.Uint32(1)}},
+			),
 			action:  lib.ActionAdd,
 			wantErr: "country_code",
 		},
@@ -221,6 +223,7 @@ func TestMMDBInInput(t *testing.T) {
 				if got != nil {
 					t.Fatalf("expected nil container on error, got %v", got)
 				}
+				assertContainer(t, container, tt.container)
 				return
 			}
 			if got != container {

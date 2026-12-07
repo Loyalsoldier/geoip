@@ -89,30 +89,11 @@ func assertCIDRs(t *testing.T, name string, got, want []string) {
 // and that every entry holds exactly the wanted CIDRs.
 func assertContainer(t *testing.T, c lib.Container, want map[string][]string) {
 	t.Helper()
-	got := make(map[string][]string, c.Len())
-	names := make([]string, 0, c.Len())
+	entries := make(map[string]lib.Entry, c.Len())
 	for entry := range c.Loop() {
-		cidrs, err := entry.MarshalText()
-		if err != nil {
-			t.Fatalf("MarshalText(%q): %v", entry.GetName(), err)
-		}
-		got[entry.GetName()] = cidrs
-		names = append(names, entry.GetName())
+		entries[entry.GetName()] = entry
 	}
-	slices.Sort(names)
-
-	wantNames := make([]string, 0, len(want))
-	for name := range want {
-		wantNames = append(wantNames, name)
-	}
-	slices.Sort(wantNames)
-
-	if len(names) != len(wantNames) || !slices.Equal(names, wantNames) {
-		t.Fatalf("entry names mismatch: got %v, want %v", names, wantNames)
-	}
-	for _, name := range wantNames {
-		assertCIDRs(t, name, got[name], want[name])
-	}
+	assertEntries(t, entries, want)
 }
 
 // assertError checks err against the wanted error substring.
@@ -167,7 +148,7 @@ func newFileServer(t *testing.T, files map[string][]byte) string {
 	return srv.URL
 }
 
-// mmdbRecord is a network and its data to be inserted into a MMDB fixture.
+// mmdbRecord is a network and its data to be inserted into an MMDB fixture.
 type mmdbRecord struct {
 	cidr string
 	data mmdbtype.DataType
@@ -187,7 +168,7 @@ func verifyMMDB(t *testing.T, content []byte) *maxminddb.Reader {
 	return db
 }
 
-// buildMMDB generates a MMDB fixture containing the given records in order,
+// buildMMDB generates an MMDB fixture containing the given records in order,
 // and verifies the generated database.
 func buildMMDB(t *testing.T, dbType string, records ...mmdbRecord) []byte {
 	t.Helper()
@@ -260,7 +241,7 @@ func readMMDB(t *testing.T, path string) (maxminddb.Metadata, map[string]any) {
 }
 
 // assertMMDBNetworks compares both the length and the exact content
-// of the networks and the records of a MMDB file.
+// of the networks and the records of an MMDB file.
 func assertMMDBNetworks(t *testing.T, got, want map[string]any) {
 	t.Helper()
 	gotCIDRs := make([]string, 0, len(got))
@@ -312,14 +293,21 @@ func mmdbIPInfo(countryCode string) mmdbtype.Map {
 // and that every entry holds exactly the wanted CIDRs.
 func assertEntries(t *testing.T, entries map[string]lib.Entry, want map[string][]string) {
 	t.Helper()
-	container := lib.NewContainer()
-	for name, entry := range entries {
+	if len(entries) != len(want) {
+		t.Fatalf("entry count = %d, want %d; got %v, want %v", len(entries), len(want), entries, want)
+	}
+	for name, wantCIDRs := range want {
+		entry, ok := entries[name]
+		if !ok {
+			t.Fatalf("missing entry %q", name)
+		}
 		if name != entry.GetName() {
 			t.Fatalf("entry %q is stored under the key %q", entry.GetName(), name)
 		}
-		if err := container.Add(entry); err != nil {
-			t.Fatalf("Add(%q) failed: %v", name, err)
+		cidrs, err := entry.MarshalText()
+		if err != nil {
+			t.Fatalf("MarshalText(%q): %v", name, err)
 		}
+		assertCIDRs(t, name, cidrs, wantCIDRs)
 	}
-	assertContainer(t, container, want)
 }

@@ -44,28 +44,35 @@ func TestRegisteredConfigCreators(t *testing.T) {
 	ipinfoDB := writeTempFile(t, "ipinfo.mmdb", buildMMDB(t, "IPInfo-Lite", ipinfoRecords...))
 	outputDir := t.TempDir()
 
-	outputTypes := []string{TypeGeoLite2CountryMMDBOut, TypeDBIPCountryMMDBOut, TypeIPInfoCountryMMDBOut}
-	outputs := make([]converter, 0, len(outputTypes))
-	for _, typ := range outputTypes {
-		outputs = append(outputs, converter{Type: typ, Action: "output", Args: map[string]any{
-			"outputDir":  filepath.Join(outputDir, typ),
+	outputFormats := []struct {
+		typ    string
+		dbType string
+		record func(string) map[string]any
+	}{
+		{TypeGeoLite2CountryMMDBOut, "GeoLite2-Country", wantCountryRecord},
+		{TypeDBIPCountryMMDBOut, "DBIP-Country-Lite", wantCountryRecord},
+		{TypeIPInfoCountryMMDBOut, "IPInfo-Lite", wantIPInfoRecord},
+	}
+	outputs := make([]converter, 0, len(outputFormats))
+	for _, format := range outputFormats {
+		outputs = append(outputs, converter{Type: format.typ, Action: "output", Args: map[string]any{
+			"outputDir":  filepath.Join(outputDir, format.typ),
 			"outputName": "out.mmdb",
-			"wantedList": []string{"cn"},
 		}})
 	}
 
+	// Each input contributes distinct networks so one converter cannot mask another.
 	config, err := json.Marshal(map[string][]converter{
 		"input": {
 			{Type: TypeGeoLite2CountryMMDBIn, Action: "add", Args: map[string]any{"uri": geoip2DB, "wantedList": []string{"cn"}}},
-			{Type: TypeDBIPCountryMMDBIn, Action: "add", Args: map[string]any{"uri": geoip2DB, "onlyIPType": "ipv4"}},
-			{Type: TypeIPInfoCountryMMDBIn, Action: "add", Args: map[string]any{"uri": ipinfoDB}},
+			{Type: TypeDBIPCountryMMDBIn, Action: "add", Args: map[string]any{"uri": geoip2DB, "wantedList": []string{"fr"}}},
+			{Type: TypeIPInfoCountryMMDBIn, Action: "add", Args: map[string]any{"uri": ipinfoDB, "wantedList": []string{"us"}}},
 			{Type: TypeGeoLite2CountryCSVIn, Action: "add", Args: map[string]any{
-				"country": writeTempFile(t, "country.csv", []byte(countryCodeCSV)),
-				"ipv4":    writeTempFile(t, "ipv4.csv", []byte(countryIPv4CSV)),
-				"ipv6":    writeTempFile(t, "ipv6.csv", []byte(countryIPv6CSV)),
+				"country":    writeTempFile(t, "country.csv", []byte(countryCodeCSV)),
+				"ipv4":       writeTempFile(t, "ipv4.csv", []byte(countryIPv4CSV)),
+				"wantedList": []string{"jp"},
 			}},
 			{Type: TypeGeoLite2ASNCSVIn, Action: "add", Args: map[string]any{
-				"ipv4":       writeTempFile(t, "ipv4.csv", []byte(asnIPv4CSV)),
 				"ipv6":       writeTempFile(t, "ipv6.csv", []byte(asnIPv6CSV)),
 				"wantedList": map[string][]string{"cloudflare": {"13335"}},
 			}},
@@ -87,18 +94,20 @@ func TestRegisteredConfigCreators(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wantRecords := map[string]map[string]any{
-		TypeGeoLite2CountryMMDBOut: wantCountryRecord("CN"),
-		TypeDBIPCountryMMDBOut:     wantCountryRecord("CN"),
-		TypeIPInfoCountryMMDBOut:   wantIPInfoRecord("CN"),
-	}
-	for _, typ := range outputTypes {
-		t.Run(typ, func(t *testing.T) {
-			_, networks := readMMDB(t, filepath.Join(outputDir, typ, "out.mmdb"))
+	for _, format := range outputFormats {
+		t.Run(format.typ, func(t *testing.T) {
+			metadata, networks := readMMDB(t, filepath.Join(outputDir, format.typ, "out.mmdb"))
+			if metadata.DatabaseType != format.dbType {
+				t.Errorf("database type = %q, want %q", metadata.DatabaseType, format.dbType)
+			}
 			assertMMDBNetworks(t, networks, map[string]any{
-				"1.0.0.0/24":    wantRecords[typ],
-				"1.0.2.0/23":    wantRecords[typ],
-				"2001:db8::/32": wantRecords[typ],
+				"1.0.0.0/24":     format.record("CN"),
+				"1.0.2.0/23":     format.record("CN"),
+				"2001:db8::/32":  format.record("CN"),
+				"6.6.6.0/24":     format.record("FR"),
+				"8.8.8.0/24":     format.record("US"),
+				"9.9.9.0/24":     format.record("JP"),
+				"2606:4700::/32": format.record("CLOUDFLARE"),
 			})
 		})
 	}

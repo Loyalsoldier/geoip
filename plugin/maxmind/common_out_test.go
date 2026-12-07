@@ -463,7 +463,7 @@ func TestMMDBOutGetExtraInfo(t *testing.T) {
 		{name: "ipinfo record of unexpected schema", typ: TypeIPInfoCountryMMDBOut, source: badIPInfoDB, wantErr: "country_code"},
 
 		{name: "unsupported type", typ: "unsupported", source: geoip2DB, wantErr: lib.ErrNotSupportedFormat.Error()},
-		{name: "not a MMDB file", typ: TypeGeoLite2CountryMMDBOut, source: []byte("not a mmdb"), wantErr: "invalid MaxMind DB file"},
+		{name: "not an MMDB file", typ: TypeGeoLite2CountryMMDBOut, source: []byte("not an MMDB"), wantErr: "invalid MaxMind DB file"},
 		{name: "corrupted MMDB file", typ: TypeGeoLite2CountryMMDBOut, source: corruptMMDB(t, geoip2DB), wantErr: "separator"},
 	}
 
