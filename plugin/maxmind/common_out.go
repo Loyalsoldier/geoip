@@ -1,15 +1,20 @@
 package maxmind
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/Loyalsoldier/geoip/lib"
+	"github.com/maxmind/mmdbwriter/mmdbtype"
 	"github.com/oschwald/geoip2-golang/v2"
 	"github.com/oschwald/maxminddb-golang/v2"
+	"github.com/oschwald/maxminddb-golang/v2/mmdbdata"
 )
 
 var (
@@ -18,14 +23,6 @@ var (
 	defaultMaxmindOutputDir = filepath.Join("./", "output", "maxmind")
 	defaultDBIPOutputDir    = filepath.Join("./", "output", "db-ip")
 	defaultIPInfoOutputDir  = filepath.Join("./", "output", "ipinfo")
-)
-
-// Reference: https://github.com/oschwald/geoip2-golang/blob/v2.5.0/models.go
-var (
-	zeroDBIPLanguageNames      dbipLanguageNames
-	zeroDBIPContinent          dbipContinent
-	zeroDBIPCountryRecord      dbipCountryRecord
-	zeroDBIPRepresentedCountry dbipRepresentedCountry
 )
 
 // Reference: https://ipinfo.io/lite
@@ -39,65 +36,143 @@ type ipInfoLite struct {
 	CountryCode   string `maxminddb:"country_code"`
 }
 
-// Reference: https://github.com/oschwald/geoip2-golang/blob/v2.5.0/models.go
-type dbipLanguageNames struct {
-	geoip2.Names
-
-	// Persian localized name
-	Persian string `json:"fa,omitzero" maxminddb:"fa,maxsize:1024"`
-	// Korean localized name
-	Korean string `json:"ko,omitzero" maxminddb:"ko,maxsize:1024"`
+// mmdbValue decodes any MMDB value into its mmdbwriter counterpart as is,
+// keeping all the keys and the original data types.
+type mmdbValue struct {
+	Data mmdbtype.DataType
 }
 
-func (d dbipLanguageNames) HasData() bool {
-	return d != zeroDBIPLanguageNames
+func (m *mmdbValue) UnmarshalMaxMindDB(d *mmdbdata.Decoder) error {
+	data, err := decodeMMDBValue(d)
+	if err != nil {
+		return err
+	}
+	m.Data = data
+	return nil
 }
 
-// Reference: https://github.com/oschwald/geoip2-golang/blob/v2.5.0/models.go
-type dbipContinent struct {
-	geoip2.Continent
+func decodeMMDBValue(d *mmdbdata.Decoder) (mmdbtype.DataType, error) {
+	kind, err := d.PeekKind()
+	if err != nil {
+		return nil, err
+	}
 
-	Names dbipLanguageNames `json:"names,omitzero" maxminddb:"names"`
+	switch kind {
+	case mmdbdata.KindMap:
+		iter, size, err := d.ReadMap()
+		if err != nil {
+			return nil, err
+		}
+		result := make(mmdbtype.Map, size)
+		for key, err := range iter {
+			if err != nil {
+				return nil, err
+			}
+			name := mmdbtype.String(key)
+			value, err := decodeMMDBValue(d)
+			if err != nil {
+				return nil, err
+			}
+			result[name] = value
+		}
+		return result, nil
+
+	case mmdbdata.KindSlice:
+		iter, size, err := d.ReadSlice()
+		if err != nil {
+			return nil, err
+		}
+		result := make(mmdbtype.Slice, 0, size)
+		for err := range iter {
+			if err != nil {
+				return nil, err
+			}
+			value, err := decodeMMDBValue(d)
+			if err != nil {
+				return nil, err
+			}
+			result = append(result, value)
+		}
+		return result, nil
+
+	case mmdbdata.KindString:
+		v, err := d.ReadString()
+		return mmdbtype.String(v), err
+
+	case mmdbdata.KindBytes:
+		v, err := d.ReadBytes()
+		return mmdbtype.Bytes(bytes.Clone(v)), err
+
+	case mmdbdata.KindBool:
+		v, err := d.ReadBool()
+		return mmdbtype.Bool(v), err
+
+	case mmdbdata.KindFloat32:
+		v, err := d.ReadFloat32()
+		return mmdbtype.Float32(v), err
+
+	case mmdbdata.KindFloat64:
+		v, err := d.ReadFloat64()
+		return mmdbtype.Float64(v), err
+
+	case mmdbdata.KindInt32:
+		v, err := d.ReadInt32()
+		return mmdbtype.Int32(v), err
+
+	case mmdbdata.KindUint16:
+		v, err := d.ReadUint16()
+		return mmdbtype.Uint16(v), err
+
+	case mmdbdata.KindUint32:
+		v, err := d.ReadUint32()
+		return mmdbtype.Uint32(v), err
+
+	case mmdbdata.KindUint64:
+		v, err := d.ReadUint64()
+		return mmdbtype.Uint64(v), err
+
+	case mmdbdata.KindUint128:
+		hi, lo, err := d.ReadUint128()
+		if err != nil {
+			return nil, err
+		}
+		v := new(big.Int).SetUint64(hi)
+		v.Lsh(v, 64).Or(v, new(big.Int).SetUint64(lo))
+		return (*mmdbtype.Uint128)(v), nil
+
+	default:
+		return nil, fmt.Errorf("unsupported MMDB data type: %v", kind)
+	}
 }
 
-func (d dbipContinent) HasData() bool {
-	return d != zeroDBIPContinent
-}
+// getDBIPCountryInfo picks the country related info from a DB-IP record.
+// The data is passed through as is, so all the languages of the localized names
+// in the source MMDB file are kept.
+func getDBIPCountryInfo(record mmdbtype.Map) (string, mmdbtype.Map) {
+	for _, key := range []mmdbtype.String{"country", "registered_country", "represented_country"} {
+		country, ok := record[key].(mmdbtype.Map)
+		if !ok {
+			continue
+		}
+		isoCode, _ := country["iso_code"].(mmdbtype.String)
+		countryCode := strings.ToUpper(strings.TrimSpace(string(isoCode)))
+		if countryCode == "" {
+			continue
+		}
 
-// Reference: https://github.com/oschwald/geoip2-golang/blob/v2.5.0/models.go
-type dbipCountryRecord struct {
-	geoip2.CountryRecord
+		if key == "represented_country" {
+			country = maps.Clone(country)
+			delete(country, "type")
+		}
 
-	Names dbipLanguageNames `json:"names,omitzero" maxminddb:"names"`
-}
+		info := mmdbtype.Map{"country": country}
+		if continent, ok := record["continent"].(mmdbtype.Map); ok && len(continent) > 0 {
+			info["continent"] = continent
+		}
+		return countryCode, info
+	}
 
-func (d dbipCountryRecord) HasData() bool {
-	return d != zeroDBIPCountryRecord
-}
-
-// Reference: https://github.com/oschwald/geoip2-golang/blob/v2.5.0/models.go
-type dbipRepresentedCountry struct {
-	geoip2.RepresentedCountry
-
-	Names dbipLanguageNames `json:"names,omitzero" maxminddb:"names"`
-}
-
-func (d dbipRepresentedCountry) HasData() bool {
-	return d != zeroDBIPRepresentedCountry
-}
-
-// Reference: https://github.com/oschwald/geoip2-golang/blob/v2.5.0/models.go
-type dbipCountry struct {
-	Traits             geoip2.CountryTraits   `json:"traits,omitzero"              maxminddb:"traits"`
-	Continent          dbipContinent          `json:"continent,omitzero"           maxminddb:"continent"`
-	RepresentedCountry dbipRepresentedCountry `json:"represented_country,omitzero" maxminddb:"represented_country"`
-	Country            dbipCountryRecord      `json:"country,omitzero"             maxminddb:"country"`
-	RegisteredCountry  dbipCountryRecord      `json:"registered_country,omitzero"  maxminddb:"registered_country"`
-}
-
-func (d dbipCountry) HasData() bool {
-	return d.Continent.HasData() || d.RepresentedCountry.HasData() ||
-		d.Country.HasData() || d.RegisteredCountry.HasData() || d.Traits.HasData()
+	return "", nil
 }
 
 func newGeoLite2CountryMMDBOut(iType string, iDesc string, action lib.Action, opts ...lib.OutputOption) (lib.OutputConverter, error) {
@@ -245,6 +320,7 @@ func (g *geolite2_country_mmdb_out) GetExtraInfo() (map[string]any, error) {
 	}
 
 	infoList := make(map[string]any)
+	seenOffsets := make(map[uintptr]bool)
 	for network := range db.Networks() {
 		switch g.Type {
 		case TypeGeoLite2CountryMMDBOut:
@@ -289,46 +365,28 @@ func (g *geolite2_country_mmdb_out) GetExtraInfo() (map[string]any, error) {
 			}
 
 		case TypeDBIPCountryMMDBOut:
-			var record dbipCountry
+			// Many networks share the same data record, decode each of them only once
+			if seenOffsets[network.Offset()] {
+				continue
+			}
+			seenOffsets[network.Offset()] = true
+
+			var record mmdbValue
 			err := network.Decode(&record)
 			if err != nil {
 				return nil, err
 			}
 
-			switch {
-			case strings.TrimSpace(record.Country.ISOCode) != "":
-				countryCode := strings.ToUpper(strings.TrimSpace(record.Country.ISOCode))
-				if _, found := infoList[countryCode]; !found {
-					infoList[countryCode] = dbipCountry{
-						Continent: record.Continent,
-						Country:   record.Country,
-					}
-				}
-
-			case strings.TrimSpace(record.RegisteredCountry.ISOCode) != "":
-				countryCode := strings.ToUpper(strings.TrimSpace(record.RegisteredCountry.ISOCode))
-				if _, found := infoList[countryCode]; !found {
-					infoList[countryCode] = dbipCountry{
-						Continent: record.Continent,
-						Country:   record.RegisteredCountry,
-					}
-				}
-
-			case strings.TrimSpace(record.RepresentedCountry.ISOCode) != "":
-				countryCode := strings.ToUpper(strings.TrimSpace(record.RepresentedCountry.ISOCode))
-				if _, found := infoList[countryCode]; !found {
-					infoList[countryCode] = dbipCountry{
-						Continent: record.Continent,
-						Country: dbipCountryRecord{
-							CountryRecord: geoip2.CountryRecord{
-								ISOCode:           record.RepresentedCountry.ISOCode,
-								GeoNameID:         record.RepresentedCountry.GeoNameID,
-								IsInEuropeanUnion: record.RepresentedCountry.IsInEuropeanUnion,
-							},
-							Names: record.RepresentedCountry.Names,
-						},
-					}
-				}
+			recordMap, ok := record.Data.(mmdbtype.Map)
+			if !ok {
+				continue
+			}
+			countryCode, info := getDBIPCountryInfo(recordMap)
+			if countryCode == "" {
+				continue
+			}
+			if _, found := infoList[countryCode]; !found {
+				infoList[countryCode] = info
 			}
 
 		case TypeIPInfoCountryMMDBOut:

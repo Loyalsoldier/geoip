@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -285,7 +286,7 @@ func (g *geolite2_country_mmdb_out) marshalData(writer *mmdbwriter.Tree, entry l
 			}
 
 		case TypeDBIPCountryMMDBOut:
-			info, found := extraInfo[entry.GetName()].(dbipCountry)
+			info, found := extraInfo[entry.GetName()].(mmdbtype.Map)
 			if !found {
 				log.Printf("⚠️ [type %s | action %s] not found extra info for list %s\n", g.Type, g.Action, entry.GetName())
 
@@ -294,62 +295,20 @@ func (g *geolite2_country_mmdb_out) marshalData(writer *mmdbwriter.Tree, entry l
 						"iso_code": mmdbtype.String(entry.GetName()),
 					},
 				}
-			} else if info.Continent.Code != "" {
-				record = mmdbtype.Map{
-					"continent": mmdbtype.Map{
-						"names": mmdbtype.Map{
-							"de":    mmdbtype.String(info.Continent.Names.German),
-							"en":    mmdbtype.String(info.Continent.Names.English),
-							"es":    mmdbtype.String(info.Continent.Names.Spanish),
-							"fa":    mmdbtype.String(info.Continent.Names.Persian),
-							"fr":    mmdbtype.String(info.Continent.Names.French),
-							"ja":    mmdbtype.String(info.Continent.Names.Japanese),
-							"ko":    mmdbtype.String(info.Continent.Names.Korean),
-							"pt-BR": mmdbtype.String(info.Continent.Names.BrazilianPortuguese),
-							"ru":    mmdbtype.String(info.Continent.Names.Russian),
-							"zh-CN": mmdbtype.String(info.Continent.Names.SimplifiedChinese),
-						},
-						"code":       mmdbtype.String(info.Continent.Code),
-						"geoname_id": mmdbtype.Uint32(info.Continent.GeoNameID),
-					},
-					"country": mmdbtype.Map{
-						"names": mmdbtype.Map{
-							"de":    mmdbtype.String(info.Country.Names.German),
-							"en":    mmdbtype.String(info.Country.Names.English),
-							"es":    mmdbtype.String(info.Country.Names.Spanish),
-							"fa":    mmdbtype.String(info.Country.Names.Persian),
-							"fr":    mmdbtype.String(info.Country.Names.French),
-							"ja":    mmdbtype.String(info.Country.Names.Japanese),
-							"ko":    mmdbtype.String(info.Country.Names.Korean),
-							"pt-BR": mmdbtype.String(info.Country.Names.BrazilianPortuguese),
-							"ru":    mmdbtype.String(info.Country.Names.Russian),
-							"zh-CN": mmdbtype.String(info.Country.Names.SimplifiedChinese),
-						},
-						"iso_code":             mmdbtype.String(entry.GetName()),
-						"geoname_id":           mmdbtype.Uint32(info.Country.GeoNameID),
-						"is_in_european_union": mmdbtype.Bool(info.Country.IsInEuropeanUnion),
-					},
-				}
 			} else {
-				record = mmdbtype.Map{
-					"country": mmdbtype.Map{
-						"names": mmdbtype.Map{
-							"de":    mmdbtype.String(info.Country.Names.German),
-							"en":    mmdbtype.String(info.Country.Names.English),
-							"es":    mmdbtype.String(info.Country.Names.Spanish),
-							"fa":    mmdbtype.String(info.Country.Names.Persian),
-							"fr":    mmdbtype.String(info.Country.Names.French),
-							"ja":    mmdbtype.String(info.Country.Names.Japanese),
-							"ko":    mmdbtype.String(info.Country.Names.Korean),
-							"pt-BR": mmdbtype.String(info.Country.Names.BrazilianPortuguese),
-							"ru":    mmdbtype.String(info.Country.Names.Russian),
-							"zh-CN": mmdbtype.String(info.Country.Names.SimplifiedChinese),
-						},
-						"iso_code":             mmdbtype.String(entry.GetName()),
-						"geoname_id":           mmdbtype.Uint32(info.Country.GeoNameID),
-						"is_in_european_union": mmdbtype.Bool(info.Country.IsInEuropeanUnion),
-					},
+				// Pass the data of the source MMDB file through as is
+				country, _ := info["country"].(mmdbtype.Map)
+				country = maps.Clone(country)
+				if country == nil {
+					country = mmdbtype.Map{}
 				}
+				country["iso_code"] = mmdbtype.String(entry.GetName())
+
+				data := mmdbtype.Map{"country": country}
+				if continent, ok := info["continent"].(mmdbtype.Map); ok && len(continent) > 0 {
+					data["continent"] = continent
+				}
+				record = data
 			}
 
 		case TypeIPInfoCountryMMDBOut:
