@@ -105,7 +105,7 @@ func TestCompareIgnoresValuesAndRecordBoundaries(t *testing.T) {
 		}},
 	)
 	res := runMain(t, "", "compare", first, second)
-	if res.exitCode != 0 || res.stdout != "MMDB record structures are identical.\n" || res.stderr != "" {
+	if res.exitCode != 0 || res.stdout != "MMDB record structures are identical\n" || res.stderr != "" {
 		t.Errorf("unexpected compare result: %+v", res)
 	}
 }
@@ -127,7 +127,7 @@ func TestCompareRemoteSources(t *testing.T) {
 
 	httpURL := "HTTP" + strings.TrimPrefix(plain.URL, "http") + "/Country.mmdb?version=1"
 	httpsURL := secure.URL + "/Country.mmdb"
-	const identical = "MMDB record structures are identical.\n"
+	const identical = "MMDB record structures are identical\n"
 	for _, tc := range []struct {
 		name, first, second, wantOutput, wantErr string
 	}{
@@ -237,7 +237,7 @@ func TestCompareFullAndExclude(t *testing.T) {
 			"- " + field + ": int32\n+ " + field + ": map\n+ " + field + `["new"]: string` + "\n" + sibling, 1},
 		{"exclude subtree", []string{"--full", "-x", field, left, right}, header + root + code + "- " + oldType + "+ " + newType + rows + sibling, 1},
 		{"exclude escaped key", []string{"--full", "-x", `$["rows"][]["x\u002cy"]`, left, right}, header + root + code + "- " + oldType + "+ " + newType + rows + sibling, 1},
-		{"repeat exclusions", []string{"--exclude", `$["code"]`, "--exclude", field, left, right}, "MMDB record structures are identical.\n", 0},
+		{"repeat exclusions", []string{"--exclude", `$["code"]`, "--exclude", field, left, right}, "MMDB record structures are identical\n", 0},
 		{"exclude array elements", []string{"--full", "-x", `$["rows"][]`, left}, root + code + oldType + `$["rows"]: array` + "\n" + sibling, 0},
 		{"exclude exact path", []string{"--full", "-x", `$["rows"]`, "-x", `$["absent"]`, left}, root + code + oldType + sibling, 0},
 		{"exclude root", []string{"--full", "-x", "$", left}, "", 0},
@@ -291,7 +291,7 @@ func TestReadMMDBSchemaRejectsOversizedRecords(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeTestMMDB(t, "oversized", 4, testRecord{"192.0.2.0/24", tc.record})
 			_, err := readMMDBSchema(path, nil)
-			if err == nil || !strings.Contains(err.Error(), "decoding 192.0.2.0/24") || errors.Is(err, errSchemaTooLarge) != tc.tooLarge {
+			if err == nil || !strings.Contains(err.Error(), "failed to decode 192.0.2.0/24") || errors.Is(err, errSchemaTooLarge) != tc.tooLarge {
 				t.Errorf("readMMDBSchema error = %v, want structure too large: %t", err, tc.tooLarge)
 			}
 		})
@@ -358,7 +358,7 @@ func TestCompareRejectsDamagedRecords(t *testing.T) {
 			db.Close()
 			res := runMain(t, "", "compare", valid, path)
 			if res.exitCode != 1 || res.stdout != "" || !strings.Contains(res.stderr, "damaged.mmdb") ||
-				strings.Contains(res.stderr, "decoding 192.0.2.0/24") != tc.decoded {
+				strings.Contains(res.stderr, "failed to decode 192.0.2.0/24") != tc.decoded {
 				t.Errorf("unexpected compare result: %+v", res)
 			}
 		})

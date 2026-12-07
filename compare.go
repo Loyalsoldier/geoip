@@ -24,8 +24,9 @@ func init() {
 }
 
 var compareCmd = &cobra.Command{
-	Use:   "compare <first> [second]",
-	Short: "Compare the record structures of two MMDB files",
+	Use:     "compare <first> [second]",
+	Aliases: []string{"cmp"},
+	Short:   "Compare the record structures of two MMDB files",
 	Long: `Compare the record structures of two MMDB files.
 
 Each input is a local file path or an HTTP(S) URL. Every distinct record is
@@ -68,7 +69,7 @@ With --full, the second input is optional.`,
 		}
 		first, err := readMMDBSchema(args[0], excluded)
 		if err != nil {
-			return fmt.Errorf("reading %q: %w", args[0], err)
+			return fmt.Errorf("failed to read %q: %w", args[0], err)
 		}
 		out := cmd.OutOrStdout()
 		w := bufio.NewWriter(out)
@@ -80,12 +81,12 @@ With --full, the second input is optional.`,
 		}
 		second, err := readMMDBSchema(args[1], excluded)
 		if err != nil {
-			return fmt.Errorf("reading %q: %w", args[1], err)
+			return fmt.Errorf("failed to read %q: %w", args[1], err)
 		}
 		full, _ := cmd.Flags().GetBool("full")
 		identical := maps.Equal(first, second)
 		if identical && !full {
-			_, err := fmt.Fprintln(out, "MMDB record structures are identical.")
+			_, err := fmt.Fprintln(out, "MMDB record structures are identical")
 			return err
 		}
 
@@ -241,7 +242,7 @@ func readMMDBSchema(source string, excluded map[string]struct{}) (mmdbSchema, er
 			err = schema.observe("$", value, excluded, &budget)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("decoding %s: %w", record.Prefix(), err)
+			return nil, fmt.Errorf("failed to decode %s: %w", record.Prefix(), err)
 		}
 		seen[record.Offset()] = struct{}{}
 	}
