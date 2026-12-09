@@ -1,11 +1,14 @@
 package maxmind
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/Loyalsoldier/geoip/lib"
 	"github.com/oschwald/geoip2-golang/v2"
@@ -244,6 +247,14 @@ func (g *geolite2_country_mmdb_out) GetExtraInfo() (map[string]any, error) {
 		return nil, err
 	}
 
+	// The same source MMDB file is usually read by several outputs in a row.
+	// The extra info only depends on the output format and the content of
+	// the file, so the one of the last file is kept to be used again.
+	source := extraInfoSource{outputType: g.Type, hash: sha256.Sum256(content)}
+	if infoList, found := lastExtraInfo.load(source); found {
+		return infoList, nil
+	}
+
 	db, err := maxminddb.OpenBytes(content)
 	if err != nil {
 		return nil, err
@@ -381,5 +392,41 @@ func (g *geolite2_country_mmdb_out) GetExtraInfo() (map[string]any, error) {
 		return nil, fmt.Errorf("no extra info found in the source MMDB file: %s", g.SourceMMDBURI)
 	}
 
+	lastExtraInfo.store(source, infoList)
+
 	return infoList, nil
+}
+
+// extraInfoSource identifies what the extra info is generated from.
+type extraInfoSource struct {
+	outputType string
+	hash       [sha256.Size]byte
+}
+
+// lastExtraInfo is the extra info generated from the last source MMDB file.
+var lastExtraInfo extraInfoCache
+
+type extraInfoCache struct {
+	mu       sync.Mutex
+	source   extraInfoSource
+	infoList map[string]any
+}
+
+// load returns a copy of the extra info, if it is generated from source.
+func (c *extraInfoCache) load(source extraInfoSource) (map[string]any, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.infoList == nil || c.source != source {
+		return nil, false
+	}
+	return maps.Clone(c.infoList), true
+}
+
+// store keeps a copy of the extra info generated from source.
+func (c *extraInfoCache) store(source extraInfoSource, infoList map[string]any) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.source, c.infoList = source, maps.Clone(infoList)
 }
