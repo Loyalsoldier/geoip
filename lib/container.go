@@ -19,12 +19,21 @@ type Container interface {
 
 type container struct {
 	entries map[string]Entry
+	// hasCustomEntry reports whether an Entry not created by NewEntry was
+	// ever added. The name of such an entry may not match its key in entries.
+	hasCustomEntry bool
 }
 
 func NewContainer() Container {
 	return &container{
 		entries: make(map[string]Entry),
 	}
+}
+
+// asBuiltinEntry returns e as an entry created by NewEntry, if it is one.
+func asBuiltinEntry(e Entry) (*entry, bool) {
+	builtin, ok := e.(*entry)
+	return builtin, ok
 }
 
 func (c *container) isValid() bool {
@@ -97,6 +106,9 @@ func (c *container) Add(entry Entry, opts ...IgnoreIPOption) error {
 		}
 
 		if entry.HasIPv4Builder() || entry.HasIPv6Builder() {
+			if _, ok := asBuiltinEntry(entry); !ok {
+				c.hasCustomEntry = true
+			}
 			c.entries[name] = entry
 		}
 	}
@@ -199,52 +211,88 @@ func (c *container) Lookup(ipOrCidr string, searchList ...string) ([]string, boo
 }
 
 func (c *container) lookup(addrOrPrefix any, iptype IPType, searchList ...string) ([]string, bool, error) {
-	searchMap := make(map[string]bool)
+	var searchMap map[string]bool
 	for _, name := range searchList {
 		if name = normalizeEntryName(name); name != "" {
+			if searchMap == nil {
+				searchMap = make(map[string]bool, len(searchList))
+			}
 			searchMap[name] = true
 		}
 	}
 
+	var prefixRange netipx.IPRange
+	if prefix, ok := addrOrPrefix.(netip.Prefix); ok {
+		prefixRange = netipx.RangeOfPrefix(prefix)
+	}
+
 	isfound := false
 	result := make([]string, 0, 8)
+
+	lookupEntry := func(name string, entry Entry) error {
+		var ipset *netipx.IPSet
+		var err error
+		switch iptype {
+		case IPv4:
+			if !entry.HasIPv4Builder() {
+				return nil
+			}
+			ipset, err = entry.GetIPv4Set()
+		case IPv6:
+			if !entry.HasIPv6Builder() {
+				return nil
+			}
+			ipset, err = entry.GetIPv6Set()
+		}
+
+		if err != nil {
+			return err
+		}
+
+		found := false
+		switch addrOrPrefix := addrOrPrefix.(type) {
+		case netip.Prefix:
+			if e, ok := asBuiltinEntry(entry); ok && prefixRange.IsValid() {
+				// Binary search, while ContainsPrefix checks every range of the set.
+				cache := &e.ipv4Cache
+				if iptype == IPv6 {
+					cache = &e.ipv6Cache
+				}
+				found = containsIPRange(cache.getRanges(ipset), prefixRange.From(), prefixRange.To())
+			} else {
+				found = ipset.ContainsPrefix(addrOrPrefix)
+			}
+		case netip.Addr:
+			found = ipset.Contains(addrOrPrefix)
+		}
+
+		if found {
+			isfound = true
+			result = append(result, name)
+		}
+		return nil
+	}
+
+	// The key of an entry created by NewEntry is always its name,
+	// so the entries of the search list can be picked directly.
+	if len(searchMap) > 0 && !c.hasCustomEntry {
+		for name := range searchMap {
+			if entry, ok := c.entries[name]; ok {
+				if err := lookupEntry(name, entry); err != nil {
+					return nil, false, err
+				}
+			}
+		}
+		return result, isfound, nil
+	}
 
 	for _, entry := range c.entries {
 		name := normalizeEntryName(entry.GetName())
 		if len(searchMap) > 0 && !searchMap[name] {
 			continue
 		}
-
-		var ipset *netipx.IPSet
-		var err error
-		switch iptype {
-		case IPv4:
-			if !entry.HasIPv4Builder() {
-				continue
-			}
-			ipset, err = entry.GetIPv4Set()
-		case IPv6:
-			if !entry.HasIPv6Builder() {
-				continue
-			}
-			ipset, err = entry.GetIPv6Set()
-		}
-
-		if err != nil {
+		if err := lookupEntry(name, entry); err != nil {
 			return nil, false, err
-		}
-
-		switch addrOrPrefix := addrOrPrefix.(type) {
-		case netip.Prefix:
-			if found := ipset.ContainsPrefix(addrOrPrefix); found {
-				isfound = true
-				result = append(result, name)
-			}
-		case netip.Addr:
-			if found := ipset.Contains(addrOrPrefix); found {
-				isfound = true
-				result = append(result, name)
-			}
 		}
 	}
 
