@@ -205,6 +205,8 @@ func (m *mrs_in) walkDir(dir string, entries map[string]lib.Entry) error {
 	return err
 }
 
+var entryNameRegexp = regexp.MustCompile(`^[a-zA-Z0-9_.\-]+$`)
+
 func (m *mrs_in) walkLocalFile(path, name string, entries map[string]lib.Entry) error {
 	entryName := ""
 	name = strings.TrimSpace(name)
@@ -214,7 +216,7 @@ func (m *mrs_in) walkLocalFile(path, name string, entries map[string]lib.Entry) 
 		entryName = filepath.Base(path)
 
 		// check filename
-		if !regexp.MustCompile(`^[a-zA-Z0-9_.\-]+$`).MatchString(entryName) {
+		if !entryNameRegexp.MatchString(entryName) {
 			return fmt.Errorf("filename %s cannot be entry name, please remove special characters in it", entryName)
 		}
 
@@ -315,18 +317,20 @@ func (m *mrs_in) parseMRS(data []byte, entry lib.Entry) error {
 	}
 
 	// count
-	var count int64
-	err = binary.Read(reader, binary.BigEndian, &count)
+	// It is read directly instead of with binary.Read, which uses reflection
+	// and allocates for every value.
+	var buf [16]byte
+	_, err = io.ReadFull(reader, buf[:8])
 	if err != nil {
 		return err
 	}
 
 	// extra (reserved for future using)
-	var length int64
-	err = binary.Read(reader, binary.BigEndian, &length)
+	_, err = io.ReadFull(reader, buf[:8])
 	if err != nil {
 		return err
 	}
+	length := int64(binary.BigEndian.Uint64(buf[:8]))
 	if length < 0 {
 		return fmt.Errorf("invalid MRS extra length")
 	}
@@ -351,31 +355,32 @@ func (m *mrs_in) parseMRS(data []byte, entry lib.Entry) error {
 	}
 
 	// rule length
-	var ruleLength int64
-	err = binary.Read(reader, binary.BigEndian, &ruleLength)
+	_, err = io.ReadFull(reader, buf[:8])
 	if err != nil {
 		return err
 	}
+	ruleLength := int64(binary.BigEndian.Uint64(buf[:8]))
 	if ruleLength < 1 {
 		return fmt.Errorf("invalid MRS rule length")
 	}
 
+	var prefixes []netip.Prefix
 	for i := int64(0); i < ruleLength; i++ {
-		var a16 [16]byte
-		err = binary.Read(reader, binary.BigEndian, &a16)
+		_, err = io.ReadFull(reader, buf[:])
 		if err != nil {
 			return err
 		}
-		from := netip.AddrFrom16(a16).Unmap()
+		from := netip.AddrFrom16(buf).Unmap()
 
-		err = binary.Read(reader, binary.BigEndian, &a16)
+		_, err = io.ReadFull(reader, buf[:])
 		if err != nil {
 			return err
 		}
-		to := netip.AddrFrom16(a16).Unmap()
+		to := netip.AddrFrom16(buf).Unmap()
 
 		iprange := netipx.IPRangeFrom(from, to)
-		for _, prefix := range iprange.Prefixes() {
+		prefixes = iprange.AppendPrefixes(prefixes[:0])
+		for _, prefix := range prefixes {
 			if err := entry.AddPrefix(prefix); err != nil {
 				return err
 			}
