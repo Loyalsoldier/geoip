@@ -94,6 +94,7 @@ func (g *geolite2_country_mmdb_out) Output(container lib.Container) error {
 			Languages:               dbLanguages,
 			RecordSize:              recordSize,
 			IncludeReservedNetworks: true,
+			KeyGenerator:            newRecordKeyGenerator(),
 		},
 	)
 	if err != nil {

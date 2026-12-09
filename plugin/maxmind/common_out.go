@@ -255,8 +255,22 @@ func (g *geolite2_country_mmdb_out) GetExtraInfo() (map[string]any, error) {
 		return nil, err
 	}
 
+	// A data record is shared by all the networks that belong to the same country,
+	// and decoding a record always gives the same result. As only the first network
+	// of each country is used, a data record that has already been decoded
+	// has nothing new to offer and can be skipped.
+	decodedOffsets := make(map[uintptr]struct{})
+
 	infoList := make(map[string]any)
 	for network := range db.Networks() {
+		if network.Found() {
+			offset := network.Offset()
+			if _, decoded := decodedOffsets[offset]; decoded {
+				continue
+			}
+			decodedOffsets[offset] = struct{}{}
+		}
+
 		switch g.Type {
 		case TypeGeoLite2CountryMMDBOut:
 			var record geoip2.Country
