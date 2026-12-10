@@ -291,6 +291,7 @@ func TestContainerLookup(t *testing.T) {
 	_ = c.Add(newEntryWith(t, "cn", "192.168.0.0/23", "2001:db8::/32"))
 	_ = c.Add(newEntryWith(t, "us", "192.168.0.0/24", "10.0.0.0/8"))
 	_ = c.Add(newEntryWith(t, "v6only", "2001:db8::/48"))
+	_ = c.Add(newEntryWith(t, "gap", "198.51.100.0/26", "198.51.100.192/26"))
 	_ = c.Add(newTestEntry("empty"))
 
 	tests := []struct {
@@ -304,12 +305,17 @@ func TestContainerLookup(t *testing.T) {
 		{name: "ipv4 ip in two", query: "192.168.0.1", want: []string{"CN", "US"}},
 		{name: "ipv4 ip in one", query: "192.168.1.1", want: []string{"CN"}},
 		{name: "ipv4 ip not found", query: "8.8.8.8", want: []string{}},
+		{name: "ipv4 host cidr at upper boundary", query: "192.168.0.255/32", want: []string{"CN", "US"}},
+		{name: "ipv4 host cidr not found", query: "8.8.8.8/32", want: []string{}},
+		{name: "both endpoints present but gap in prefix", query: "198.51.100.0/24", want: []string{}},
 		{name: "ipv4 cidr contained", query: "192.168.0.0/24", want: []string{"CN", "US"}},
 		{name: "ipv4 cidr /23 only cn", query: "192.168.0.5/23", want: []string{"CN"}},
 		{name: "ipv4 cidr too wide", query: "192.168.0.0/22", want: []string{}},
 		{name: "ipv6 ip", query: "2001:db8::1", want: []string{"CN", "V6ONLY"}},
+		{name: "ipv6 host cidr", query: "2001:db8::1/128", want: []string{"CN", "V6ONLY"}},
 		{name: "ipv6 cidr", query: "2001:db8:1::/48", want: []string{"CN"}},
 		{name: "mapped ip", query: "::ffff:192.168.1.1", want: []string{"CN"}},
+		{name: "mapped host cidr", query: "::ffff:192.168.1.1/128", want: []string{"CN"}},
 		{name: "mapped cidr /120", query: "::ffff:192.168.0.0/120", want: []string{"CN", "US"}},
 		{name: "mapped cidr /119", query: "::ffff:192.168.0.0/119", want: []string{"CN"}},
 		{name: "mapped cidr /96", query: "::ffff:0.0.0.0/96", want: []string{}},
