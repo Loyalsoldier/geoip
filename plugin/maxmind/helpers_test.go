@@ -117,7 +117,7 @@ func assertError(t *testing.T, err error, wantErr string) bool {
 }
 
 // writeTempFile writes content to a new file in a temporary directory and returns its path.
-func writeTempFile(t *testing.T, name string, content []byte) string {
+func writeTempFile(t testing.TB, name string, content []byte) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
 	if err := os.WriteFile(path, content, 0644); err != nil {
@@ -155,7 +155,7 @@ type mmdbRecord struct {
 }
 
 // verifyMMDB opens the MMDB content, verifies it and returns the reader.
-func verifyMMDB(t *testing.T, content []byte) *maxminddb.Reader {
+func verifyMMDB(t testing.TB, content []byte) *maxminddb.Reader {
 	t.Helper()
 	db, err := maxminddb.OpenBytes(content)
 	if err != nil {
@@ -170,7 +170,7 @@ func verifyMMDB(t *testing.T, content []byte) *maxminddb.Reader {
 
 // buildMMDB generates an MMDB fixture containing the given records in order,
 // and verifies the generated database.
-func buildMMDB(t *testing.T, dbType string, records ...mmdbRecord) []byte {
+func buildMMDB(t testing.TB, dbType string, records ...mmdbRecord) []byte {
 	t.Helper()
 	writer, err := mmdbwriter.New(mmdbwriter.Options{
 		DatabaseType:            dbType,
