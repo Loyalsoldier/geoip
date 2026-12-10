@@ -44,20 +44,20 @@ func benchPrefix(i int) netip.Prefix {
 }
 
 // benchListPrefixes returns the networks of the i-th list.
-func benchListPrefixes(i int) []netip.Prefix {
-	prefixes := make([]netip.Prefix, 0, benchPrefixesPerList)
-	for j := range benchPrefixesPerList {
-		prefixes = append(prefixes, benchPrefix(i*benchPrefixesPerList+j))
+func benchListPrefixes(i, prefixesPerList int) []netip.Prefix {
+	prefixes := make([]netip.Prefix, 0, prefixesPerList)
+	for j := range prefixesPerList {
+		prefixes = append(prefixes, benchPrefix(i*prefixesPerList+j))
 	}
 	return prefixes
 }
 
-func benchContainer(tb testing.TB) lib.Container {
+func benchContainer(tb testing.TB, listCount, prefixesPerList int) lib.Container {
 	tb.Helper()
 	container := lib.NewContainer()
-	for i := range benchListCount {
+	for i := range listCount {
 		entry := lib.NewEntry(benchListName(i))
-		for _, prefix := range benchListPrefixes(i) {
+		for _, prefix := range benchListPrefixes(i, prefixesPerList) {
 			if err := entry.AddPrefix(prefix); err != nil {
 				tb.Fatal(err)
 			}
@@ -118,7 +118,7 @@ func benchMMDBRecord(dbType string, i int) mmdbtype.DataType {
 }
 
 // benchMMDBFile generates a source MMDB file and returns its path.
-func benchMMDBFile(tb testing.TB, dbType string) string {
+func benchMMDBFile(tb testing.TB, dbType string, listCount, prefixesPerList int) string {
 	tb.Helper()
 	writer, err := mmdbwriter.New(mmdbwriter.Options{
 		DatabaseType:            dbType,
@@ -129,9 +129,9 @@ func benchMMDBFile(tb testing.TB, dbType string) string {
 	if err != nil {
 		tb.Fatal(err)
 	}
-	for i := range benchListCount {
+	for i := range listCount {
 		record := benchMMDBRecord(dbType, i)
-		for _, prefix := range benchListPrefixes(i) {
+		for _, prefix := range benchListPrefixes(i, prefixesPerList) {
 			network := &net.IPNet{IP: prefix.Addr().AsSlice(), Mask: net.CIDRMask(prefix.Bits(), prefix.Addr().BitLen())}
 			if err := writer.Insert(network, record); err != nil {
 				tb.Fatal(err)
@@ -159,7 +159,7 @@ var benchMMDBTypes = []struct {
 func BenchmarkMMDBIn_Input(b *testing.B) {
 	for _, tt := range benchMMDBTypes {
 		b.Run(tt.name, func(b *testing.B) {
-			in, err := tt.newIn(lib.ActionAdd, WithURI(benchMMDBFile(b, tt.inType)))
+			in, err := tt.newIn(lib.ActionAdd, WithURI(benchMMDBFile(b, tt.inType, benchListCount, benchPrefixesPerList)))
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -180,7 +180,7 @@ func BenchmarkMMDBIn_Input(b *testing.B) {
 func BenchmarkMMDBOut_GetExtraInfo(b *testing.B) {
 	for _, tt := range benchMMDBTypes {
 		b.Run(tt.name, func(b *testing.B) {
-			out, err := tt.newOut(lib.ActionOutput, WithSourceMMDBURI(benchMMDBFile(b, tt.inType)))
+			out, err := tt.newOut(lib.ActionOutput, WithSourceMMDBURI(benchMMDBFile(b, tt.inType, benchListCount, benchPrefixesPerList)))
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -200,7 +200,7 @@ func BenchmarkMMDBOut_GetExtraInfo(b *testing.B) {
 }
 
 func BenchmarkMMDBOut_Output(b *testing.B) {
-	container := benchContainer(b)
+	container := benchContainer(b, benchListCount, benchPrefixesPerList)
 	for _, tt := range benchMMDBTypes {
 		for _, withSource := range []bool{false, true} {
 			name := tt.name
@@ -210,7 +210,7 @@ func BenchmarkMMDBOut_Output(b *testing.B) {
 			b.Run(name, func(b *testing.B) {
 				opts := []lib.OutputOption{WithOutputDir(b.TempDir())}
 				if withSource {
-					opts = append(opts, WithSourceMMDBURI(benchMMDBFile(b, tt.inType)))
+					opts = append(opts, WithSourceMMDBURI(benchMMDBFile(b, tt.inType, benchListCount, benchPrefixesPerList)))
 				}
 				out, err := tt.newOut(lib.ActionOutput, opts...)
 				if err != nil {
@@ -235,7 +235,7 @@ func benchCountryCSVFiles(tb testing.TB) (ccFile, ipv4File, ipv6File string) {
 	ipv6.WriteString("network,geoname_id,registered_country_geoname_id,represented_country_geoname_id,is_anonymous_proxy,is_satellite_provider,is_anycast\n")
 	for i := range benchListCount {
 		fmt.Fprintf(&cc, "%d,en,CT,Continent,%s,\"Country %s\",0\n", 1000+i, benchListName(i), benchListName(i))
-		for _, prefix := range benchListPrefixes(i) {
+		for _, prefix := range benchListPrefixes(i, benchPrefixesPerList) {
 			w := &ipv4
 			if prefix.Addr().Is6() {
 				w = &ipv6
@@ -272,7 +272,7 @@ func benchASNCSVFiles(tb testing.TB) (ipv4File, ipv6File string) {
 	ipv4.WriteString("network,autonomous_system_number,autonomous_system_organization\n")
 	ipv6.WriteString("network,autonomous_system_number,autonomous_system_organization\n")
 	for i := range benchListCount {
-		for _, prefix := range benchListPrefixes(i) {
+		for _, prefix := range benchListPrefixes(i, benchPrefixesPerList) {
 			w := &ipv4
 			if prefix.Addr().Is6() {
 				w = &ipv6
