@@ -1308,6 +1308,17 @@ false
 >> exit
 ```
 
+## 性能基准（Benchmarks）
+
+在仓库根目录运行以下命令即可复测，无需下载 GeoIP 数据。比较两个版本时，应使用相同的基准代码、Go 版本和运行参数，对比多次运行的 `ns/op`、`B/op` 和 `allocs/op`。
+
+```shell
+go test -p=1 -cpu=1 -run '^$' -bench '^(BenchmarkContainerLookup|BenchmarkMMDB)$' -benchmem -benchtime=200ms -count=5 ./lib ./plugin/maxmind
+```
+
+- **CIDR 查询**：`16x1024` 表示 16 个列表，每个列表中 IPv4 和 IPv6 各有 1,024 个不相邻的范围。基准测试在集合构建完成后执行，区分单地址、主机 CIDR、子网命中、未命中和部分覆盖。`netipx.IPSet.Contains` 可以通过二分查找排除不含查询地址的列表；对于更宽的 CIDR，候选列表仍需通过 `ContainsPrefix` 检查整个子网。单个列表首段命中时，这次预检查可能反而增加耗时。
+- **MMDB 读取**：`Input` 和 `ExtraInfo` 都包含本地文件读取及 `Verify` 校验，不包含生成测试文件的时间。`shared` 用 4,096 个网络指向两个国家记录，`distinct` 则为每个网络设置不同的 ASN。同一数据库内，`Result.Offset()` 可标识相同的记录，因此可以复用国家代码或跳过已解码的元数据，而不跳过任何输入网段。缓存最多保留 1,024 个偏移量；如果记录都不相同，缓存不会减少解码次数。
+
 ## 使用本项目的项目
 
 - [@Loyalsoldier/v2ray-rules-dat](https://github.com/Loyalsoldier/v2ray-rules-dat)
