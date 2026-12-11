@@ -21,17 +21,23 @@
       "action": "add",
       "args": {
         "name": "cn",
-        "uri": "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china.txt",
-        "onlyIPType": "ipv4"
+        "uri": "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china46.txt"
       }
     },
     {
       "type": "text",
       "action": "add",
       "args": {
-        "name": "cn",
-        "uri": "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china6.txt",
-        "onlyIPType": "ipv6"
+        "name": "cn-without-bgp",
+        "uri": "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china-rir46.txt"
+      }
+    },
+    {
+      "type": "text",
+      "action": "remove",
+      "args": {
+        "name": "cn-without-bgp",
+        "uri": "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china46.txt"
       }
     },
     {
@@ -204,7 +210,7 @@
       "args": {
         "outputDir": "./output",
         "outputName": "geoip-only-cn-private.dat",
-        "wantedList": ["cn", "private"]
+        "wantedList": ["cn", "cn-without-bgp", "private"]
       }
     },
     {
@@ -232,7 +238,7 @@
       "args": {
         "outputDir": "./output",
         "oneFilePerList": true,
-        "wantedList": ["cn", "private"]
+        "wantedList": ["cn", "cn-without-bgp", "private"]
       }
     },
     {
@@ -251,6 +257,7 @@
         "sourceMMDBURI": "./output/GeoLite2-Country.mmdb",
         "overwriteList": [
           "cn",
+          "cn-without-bgp",
           "cloudflare",
           "cloudfront",
           "facebook",
@@ -271,7 +278,7 @@
         "outputDir": "./output",
         "outputName": "Country-without-asn.mmdb",
         "sourceMMDBURI": "./output/GeoLite2-Country.mmdb",
-        "overwriteList": ["cn", "private"],
+        "overwriteList": ["cn", "cn-without-bgp", "private"],
         "excludedList": [
           "cloudflare",
           "cloudfront",
@@ -292,7 +299,7 @@
         "outputDir": "./output",
         "outputName": "Country-only-cn-private.mmdb",
         "sourceMMDBURI": "./output/GeoLite2-Country.mmdb",
-        "wantedList": ["cn", "private"]
+        "wantedList": ["cn", "cn-without-bgp", "private"]
       }
     },
     {
