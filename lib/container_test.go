@@ -360,6 +360,38 @@ func TestContainerLookupBrokenBuilder(t *testing.T) {
 	}
 }
 
+func TestContainerLookupFilteredSkipsUnselectedEntries(t *testing.T) {
+	c := NewContainer()
+	bad := newTestEntry("bad")
+	bad.ipv4Builder = brokenBuilder()
+	for _, e := range []Entry{
+		bad,
+		newEntryWith(t, "selected", "10.0.0.0/8"),
+		newEntryWith(t, "other", "10.0.0.0/8"),
+	} {
+		if err := c.Add(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, found, err := c.Lookup("::ffff:10.1.0.0/112", " selected ", "SELECTED", "", "missing")
+	if err != nil || !found {
+		t.Fatalf("Lookup: got=%v found=%v err=%v", got, found, err)
+	}
+	assertStrings(t, got, []string{"SELECTED"})
+	if bad.IsFinalized() {
+		t.Fatal("lookup touched an unselected entry")
+	}
+
+	got, found, err = c.Lookup("10.0.0.1", "missing")
+	if err != nil || found || got == nil || len(got) != 0 {
+		t.Fatalf("Lookup missing name: got=%v found=%v err=%v", got, found, err)
+	}
+	if got, found, err := c.Lookup("10.0.0.1", "bad"); err == nil || found || got != nil {
+		t.Fatalf("Lookup broken entry: got=%v found=%v err=%v", got, found, err)
+	}
+}
+
 func TestContainerAddRemoveSameEntry(t *testing.T) {
 	c := NewContainer()
 	e := newEntryWith(t, "test", "192.168.0.0/24", "2001:db8::/32")
@@ -402,6 +434,23 @@ type rawNameEntry struct {
 }
 
 func (r rawNameEntry) GetName() string { return r.raw }
+
+func TestContainerLookupUsesCurrentCustomEntryName(t *testing.T) {
+	c := NewContainer()
+	custom := &rawNameEntry{newEntryWith(t, "custom", "10.0.0.0/8"), "custom"}
+	if err := c.Add(custom); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Add(newEntryWith(t, "other", "10.0.0.0/8")); err != nil {
+		t.Fatal(err)
+	}
+	custom.raw = " other "
+	got, found, err := c.Lookup("10.0.0.1", "other")
+	if err != nil || !found {
+		t.Fatalf("Lookup: got=%v found=%v err=%v", got, found, err)
+	}
+	assertStrings(t, got, []string{"OTHER", "OTHER"})
+}
 
 func TestContainerNormalizesCustomEntryName(t *testing.T) {
 	c := NewContainer()

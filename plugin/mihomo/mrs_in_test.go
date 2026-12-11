@@ -68,7 +68,7 @@ func buildMRS(t *testing.T, cidrs ...string) []byte {
 		t.Fatalf("IPSet: %v", err)
 	}
 	var buf bytes.Buffer
-	if err := (&mrs_out{}).convertToMrs(set.Ranges(), &buf); err != nil {
+	if err := writeMRS(newTestMRSEncoder(t), &buf, set.Ranges()); err != nil {
 		t.Fatalf("convertToMrs: %v", err)
 	}
 	return buf.Bytes()
