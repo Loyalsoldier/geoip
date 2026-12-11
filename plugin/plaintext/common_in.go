@@ -179,6 +179,10 @@ func (t *text_in) scanFile(reader io.Reader, entry lib.Entry) error {
 }
 
 func (t *text_in) scanFileForTextIn(reader io.Reader, entry lib.Entry) error {
+	// Normalize the prefixes and suffixes once instead of once per line.
+	prefixes := normalizeAffixes(t.RemovePrefixesInLine)
+	suffixes := normalizeAffixes(t.RemoveSuffixesInLine)
+
 	scanner := bufio.NewScanner(reader)
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -192,11 +196,11 @@ func (t *text_in) scanFileForTextIn(reader io.Reader, entry lib.Entry) error {
 		}
 
 		line = strings.ToLower(line)
-		for _, prefix := range t.RemovePrefixesInLine {
-			line = strings.TrimSpace(strings.TrimPrefix(line, strings.ToLower(strings.TrimSpace(prefix))))
+		for _, prefix := range prefixes {
+			line = strings.TrimSpace(strings.TrimPrefix(line, prefix))
 		}
-		for _, suffix := range t.RemoveSuffixesInLine {
-			line = strings.TrimSpace(strings.TrimSuffix(line, strings.ToLower(strings.TrimSpace(suffix))))
+		for _, suffix := range suffixes {
+			line = strings.TrimSpace(strings.TrimSuffix(line, suffix))
 		}
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -374,4 +378,15 @@ func (t *text_in) processJSONResult(result gjson.Result, entry lib.Entry) error 
 	}
 
 	return nil
+}
+
+func normalizeAffixes(affixes []string) []string {
+	if len(affixes) == 0 {
+		return nil
+	}
+	out := make([]string, len(affixes))
+	for i, a := range affixes {
+		out[i] = strings.ToLower(strings.TrimSpace(a))
+	}
+	return out
 }

@@ -3,6 +3,7 @@ package lib
 import (
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"go4.org/netipx"
@@ -199,52 +200,70 @@ func (c *container) Lookup(ipOrCidr string, searchList ...string) ([]string, boo
 }
 
 func (c *container) lookup(addrOrPrefix any, iptype IPType, searchList ...string) ([]string, bool, error) {
-	searchMap := make(map[string]bool)
-	for _, name := range searchList {
-		if name = normalizeEntryName(name); name != "" {
-			searchMap[name] = true
-		}
-	}
-
 	isfound := false
 	result := make([]string, 0, 8)
 
-	for _, entry := range c.entries {
-		name := normalizeEntryName(entry.GetName())
-		if len(searchMap) > 0 && !searchMap[name] {
-			continue
-		}
-
+	// Entries are keyed by their normalized name (see Add), so the map key
+	// equals normalizeEntryName(entry.GetName()) and can be used directly.
+	check := func(name string, entry Entry) error {
 		var ipset *netipx.IPSet
 		var err error
 		switch iptype {
 		case IPv4:
 			if !entry.HasIPv4Builder() {
-				continue
+				return nil
 			}
 			ipset, err = entry.GetIPv4Set()
 		case IPv6:
 			if !entry.HasIPv6Builder() {
-				continue
+				return nil
 			}
 			ipset, err = entry.GetIPv6Set()
 		}
-
 		if err != nil {
-			return nil, false, err
+			return err
 		}
 
 		switch addrOrPrefix := addrOrPrefix.(type) {
 		case netip.Prefix:
-			if found := ipset.ContainsPrefix(addrOrPrefix); found {
+			if ipset.ContainsPrefix(addrOrPrefix) {
 				isfound = true
 				result = append(result, name)
 			}
 		case netip.Addr:
-			if found := ipset.Contains(addrOrPrefix); found {
+			if ipset.Contains(addrOrPrefix) {
 				isfound = true
 				result = append(result, name)
 			}
+		}
+		return nil
+	}
+
+	// Collect unique, non-empty normalized search names. When present, look
+	// the entries up directly instead of scanning the whole container.
+	var searchNames []string
+	for _, name := range searchList {
+		if name = normalizeEntryName(name); name != "" && !slices.Contains(searchNames, name) {
+			searchNames = append(searchNames, name)
+		}
+	}
+
+	if len(searchNames) > 0 {
+		for _, name := range searchNames {
+			entry, ok := c.entries[name]
+			if !ok {
+				continue
+			}
+			if err := check(name, entry); err != nil {
+				return nil, false, err
+			}
+		}
+		return result, isfound, nil
+	}
+
+	for name, entry := range c.entries {
+		if err := check(name, entry); err != nil {
+			return nil, false, err
 		}
 	}
 
