@@ -248,15 +248,19 @@ func (m *mrs_out) convertToMrs(ipRanges []netipx.IPRange, w io.Writer) (err erro
 	}
 
 	// count
-	count := int64(len(ipRanges))
-	err = binary.Write(encoder, binary.BigEndian, count)
+	// The values are written directly instead of with binary.Write, which
+	// uses reflection and allocates for every value.
+	var buf [16]byte
+	binary.BigEndian.PutUint64(buf[:8], uint64(len(ipRanges)))
+	_, err = encoder.Write(buf[:8])
 	if err != nil {
 		return err
 	}
 
 	// extra (reserved for future using)
 	var extra []byte
-	err = binary.Write(encoder, binary.BigEndian, int64(len(extra)))
+	binary.BigEndian.PutUint64(buf[:8], uint64(len(extra)))
+	_, err = encoder.Write(buf[:8])
 	if err != nil {
 		return err
 	}
@@ -275,18 +279,21 @@ func (m *mrs_out) convertToMrs(ipRanges []netipx.IPRange, w io.Writer) (err erro
 	}
 
 	// rule length
-	err = binary.Write(encoder, binary.BigEndian, int64(len(ipRanges)))
+	binary.BigEndian.PutUint64(buf[:8], uint64(len(ipRanges)))
+	_, err = encoder.Write(buf[:8])
 	if err != nil {
 		return err
 	}
 
 	for _, ipRange := range ipRanges {
-		err = binary.Write(encoder, binary.BigEndian, ipRange.From().As16())
+		buf = ipRange.From().As16()
+		_, err = encoder.Write(buf[:])
 		if err != nil {
 			return err
 		}
 
-		err = binary.Write(encoder, binary.BigEndian, ipRange.To().As16())
+		buf = ipRange.To().As16()
+		_, err = encoder.Write(buf[:])
 		if err != nil {
 			return err
 		}
