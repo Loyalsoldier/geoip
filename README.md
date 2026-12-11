@@ -983,7 +983,7 @@ These two concepts in configuration file `config.json` are notable: `input` and 
 - **singboxSRS**：sing-box SRS 数据格式（`geoip-cn.srs`）
 - **clashRuleSetClassical**：[classical 类型的 Clash RuleSet](https://wiki.metacubex.one/config/rule-providers/content/#classical)
 - **clashRuleSet**：[ipcidr 类型的 Clash RuleSet](https://wiki.metacubex.one/config/rule-providers/content/#ipcidr)
-- **surgeRuleSet**：[Surge RuleSet](https://manual.nssurge.com/rule/ruleset.html)
+- **surgeRuleSet**：[Surge RuleSet](https://manual.nssurge.com/rules/ruleset.html)
 
 支持的 `output` 输出格式：
 
@@ -998,7 +998,7 @@ These two concepts in configuration file `config.json` are notable: `input` and 
 - **singboxSRS**：sing-box SRS 数据格式（`geoip-cn.srs`）
 - **clashRuleSetClassical**：[classical 类型的 Clash RuleSet](https://wiki.metacubex.one/config/rule-providers/content/#classical)
 - **clashRuleSet**：[ipcidr 类型的 Clash RuleSet](https://wiki.metacubex.one/config/rule-providers/content/#ipcidr)
-- **surgeRuleSet**：[Surge RuleSet](https://manual.nssurge.com/rule/ruleset.html)
+- **surgeRuleSet**：[Surge RuleSet](https://manual.nssurge.com/rules/ruleset.html)
 
 ### 注意事项
 
