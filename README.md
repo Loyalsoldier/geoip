@@ -1314,6 +1314,26 @@ false
 >> exit
 ```
 
+## 性能基准测试 / Benchmarks
+
+在项目根目录运行以下命令。测试使用本地生成的双栈数据，无需下载 GeoIP 数据库。比较改动前后的结果时，请使用相同的 Go 版本、硬件和基准测试代码。
+
+Run from the project root. The benchmarks generate dual-stack fixtures locally; no GeoIP database download is needed.
+
+```bash
+go test -p 1 -run '^$' -bench '^(BenchmarkContainerLookup|BenchmarkMMDB|BenchmarkMRSOutput)$' -benchmem -benchtime=300ms -count=5 ./...
+```
+
+| 基准测试 | 每次操作的计时范围 |
+| --- | --- |
+| `BenchmarkContainerLookup` | 在已加载的 1 或 256 个列表中查询一个 IP 或 CIDR。每个列表分别包含 1,024 个不连续的 IPv4 和 IPv6 地址段。对比指定列表和全量查询、命中和未命中的开销。 |
+| `BenchmarkMMDB` | 每次重新读取并校验本地 MMDB 文件，导入全部或指定国家的数据，或提取国家信息。对比 16,384 个网络共享 64 条记录与 2,048 个网络各自使用独立记录的情况。 |
+| `BenchmarkMRSOutput` | 将已加载的列表压缩并写入临时目录。一次操作输出 1 或 64 个独立的 MRS 文件，包含文件写入的开销。 |
+
+分别比较同一测试用例的 `ns/op`（耗时）、`B/op`（分配字节数）和 `allocs/op`（分配次数）的中位数。单项加速比为优化前耗时除以优化后耗时，不代表整个 `convert` 命令的加速比。
+
+The lookup benchmark excludes database construction. A failed address check rules out a CIDR, but a hit still requires full coverage unless the CIDR represents a single address. The MMDB benchmarks include file reads and verification; the unique-record case measures the cost of tracking offsets when no records are shared. MRS timings include compression and file writes, so compare runs on the same filesystem. Compare medians for each workload rather than extrapolating to a whole conversion.
+
 ## 使用本项目的项目
 
 - [@Loyalsoldier/v2ray-rules-dat](https://github.com/Loyalsoldier/v2ray-rules-dat)
