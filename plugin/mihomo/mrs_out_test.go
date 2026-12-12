@@ -299,6 +299,42 @@ func TestMRSOut_Output(t *testing.T) {
 	}
 }
 
+func TestMRSOutputIndependentStreams(t *testing.T) {
+	// Alternate single-block and multi-block files in the same export.
+	c := mrsOutputContainer(t, 2, 8192)
+	for _, name := range []string{"FIRST", "LIST000A", "SMALL"} {
+		e := lib.NewEntry(name)
+		if err := e.AddPrefix("192.0.2.0/24"); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Add(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := mrs_out{OutputDir: t.TempDir()}
+	if err := out.Output(c); err != nil {
+		t.Fatal(err)
+	}
+	for e := range c.Loop() {
+		name := strings.ToLower(e.GetName()) + ".mrs"
+		got, err := os.ReadFile(filepath.Join(out.OutputDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ranges, err := e.MarshalIPRange()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want bytes.Buffer
+		if err := out.convertToMrs(ranges, &want); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want.Bytes()) {
+			t.Errorf("%s differs from a fresh encoder", name)
+		}
+	}
+}
+
 func TestMRSRoundTrip(t *testing.T) {
 	tests := []struct {
 		name  string
