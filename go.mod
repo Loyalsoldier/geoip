@@ -3,7 +3,7 @@ module github.com/Loyalsoldier/geoip
 go 1.26.11
 
 require (
-	github.com/klauspost/compress v1.20.5
+	github.com/klauspost/compress v1.21.0
 	github.com/maxmind/mmdbwriter v1.2.0
 	github.com/metacubex/mihomo v1.19.34
 	github.com/oschwald/geoip2-golang/v2 v2.5.0
