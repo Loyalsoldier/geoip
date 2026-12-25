@@ -109,37 +109,48 @@ func (g *geolite2_country_mmdb_in) generateEntries(content []byte, entries map[s
 		return err
 	}
 
+	// Lots of networks share the same data record in the database. So the list name of
+	// a data record, which is uniquely identified by its offset, is decoded only once.
+	names := make(map[uintptr]string)
+
 	for network := range db.Networks() {
-		var name string
-		var err error
+		cacheable := network.Err() == nil
+		name, cached := "", false
+		if cacheable {
+			name, cached = names[network.Offset()]
+		}
 
-		switch g.Type {
-		case TypeGeoLite2CountryMMDBIn, TypeDBIPCountryMMDBIn:
-			var record geoip2.Country
-			err = network.Decode(&record)
-			if err != nil {
-				return err
+		if !cached {
+			switch g.Type {
+			case TypeGeoLite2CountryMMDBIn, TypeDBIPCountryMMDBIn:
+				var record geoip2.Country
+				if err := network.Decode(&record); err != nil {
+					return err
+				}
+
+				switch {
+				case strings.TrimSpace(record.Country.ISOCode) != "":
+					name = strings.ToUpper(strings.TrimSpace(record.Country.ISOCode))
+				case strings.TrimSpace(record.RegisteredCountry.ISOCode) != "":
+					name = strings.ToUpper(strings.TrimSpace(record.RegisteredCountry.ISOCode))
+				case strings.TrimSpace(record.RepresentedCountry.ISOCode) != "":
+					name = strings.ToUpper(strings.TrimSpace(record.RepresentedCountry.ISOCode))
+				}
+
+			case TypeIPInfoCountryMMDBIn:
+				var record ipInfoLite
+				if err := network.Decode(&record); err != nil {
+					return err
+				}
+				name = strings.ToUpper(strings.TrimSpace(record.CountryCode))
+
+			default:
+				return lib.ErrNotSupportedFormat
 			}
 
-			switch {
-			case strings.TrimSpace(record.Country.ISOCode) != "":
-				name = strings.ToUpper(strings.TrimSpace(record.Country.ISOCode))
-			case strings.TrimSpace(record.RegisteredCountry.ISOCode) != "":
-				name = strings.ToUpper(strings.TrimSpace(record.RegisteredCountry.ISOCode))
-			case strings.TrimSpace(record.RepresentedCountry.ISOCode) != "":
-				name = strings.ToUpper(strings.TrimSpace(record.RepresentedCountry.ISOCode))
+			if cacheable {
+				names[network.Offset()] = name
 			}
-
-		case TypeIPInfoCountryMMDBIn:
-			var record ipInfoLite
-			err = network.Decode(&record)
-			if err != nil {
-				return err
-			}
-			name = strings.ToUpper(strings.TrimSpace(record.CountryCode))
-
-		default:
-			return lib.ErrNotSupportedFormat
 		}
 
 		if name == "" || !network.Found() {

@@ -256,7 +256,21 @@ func (g *geolite2_country_mmdb_out) GetExtraInfo() (map[string]any, error) {
 	}
 
 	infoList := make(map[string]any)
+
+	// Lots of networks share the same data record in the database, and only the first
+	// occurrence of a record can contribute to the info list. So a data record, which is
+	// uniquely identified by its offset, is decoded only once.
+	decoded := make(map[uintptr]struct{})
+
 	for network := range db.Networks() {
+		if network.Err() == nil {
+			offset := network.Offset()
+			if _, found := decoded[offset]; found {
+				continue
+			}
+			decoded[offset] = struct{}{}
+		}
+
 		switch g.Type {
 		case TypeGeoLite2CountryMMDBOut:
 			var record geoip2.Country

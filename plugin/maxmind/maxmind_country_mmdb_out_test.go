@@ -1,6 +1,7 @@
 package maxmind
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/Loyalsoldier/geoip/lib"
 	"github.com/maxmind/mmdbwriter"
+	"github.com/maxmind/mmdbwriter/mmdbtype"
 )
 
 var (
@@ -540,4 +542,121 @@ func TestMMDBOutWriteFile(t *testing.T) {
 		g := &geolite2_country_mmdb_out{OutputDir: t.TempDir()}
 		assertError(t, g.writeFile("out.mmdb", writer), "unsupported record size")
 	})
+}
+
+// TestMMDBOutKeyGeneratorEquivalence makes sure that the search tree and the data section
+// generated with the customized key generator are byte-for-byte identical to
+// those generated with the default key generator of the MMDB writer.
+func TestMMDBOutKeyGeneratorEquivalence(t *testing.T) {
+	const listCount, prefixesPerList = 20, 50
+	metadataMarker := []byte("\xab\xcd\xefMaxMind.com")
+
+	container := benchContainer(t, listCount, prefixesPerList)
+	// Lists which overlap the others and have no extra info in the source MMDB file.
+	overlap := lib.NewEntry("overlap")
+	for _, cidr := range []string{"1.0.0.0/16", "2400::/40", "8.8.8.8", "2400:0:0:2::1"} {
+		if err := overlap.AddPrefix(cidr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := container.Add(overlap); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range benchMMDBTypes {
+		for _, withSource := range []bool{false, true} {
+			name := tt.name
+			if withSource {
+				name += " with source MMDB"
+			}
+			t.Run(name, func(t *testing.T) {
+				dir := t.TempDir()
+				opts := []lib.OutputOption{
+					WithOutputDir(dir),
+					WithOverwriteList([]string{"overlap", benchListName(1), benchListName(1)}),
+				}
+				if withSource {
+					opts = append(opts, WithSourceMMDBURI(benchMMDBFile(t, tt.inType, listCount, prefixesPerList)))
+				}
+				out, err := tt.newOut(lib.ActionOutput, opts...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := out.Output(container); err != nil {
+					t.Fatal(err)
+				}
+				got, err := os.ReadFile(filepath.Join(dir, defaultGeoLite2CountryMMDBOutputName))
+				if err != nil {
+					t.Fatal(err)
+				}
+				db := verifyMMDB(t, got)
+
+				g := out.(*geolite2_country_mmdb_out)
+				writer, err := mmdbwriter.New(mmdbwriter.Options{
+					RecordSize:              int(db.Metadata.RecordSize),
+					IncludeReservedNetworks: true,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				extraInfo, err := g.GetExtraInfo()
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, name := range g.filterAndSortList(container) {
+					entry, found := container.GetEntry(name)
+					if !found {
+						t.Fatalf("entry %s not found", name)
+					}
+					if err := g.marshalData(writer, entry, extraInfo); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var want bytes.Buffer
+				if _, err := writer.WriteTo(&want); err != nil {
+					t.Fatal(err)
+				}
+
+				gotEnd := bytes.LastIndex(got, metadataMarker)
+				wantEnd := bytes.LastIndex(want.Bytes(), metadataMarker)
+				if gotEnd <= 0 || wantEnd <= 0 {
+					t.Fatal("metadata marker not found")
+				}
+				if !bytes.Equal(got[:gotEnd], want.Bytes()[:wantEnd]) {
+					t.Fatal("the generated MMDB differs from the one generated with the default key generator")
+				}
+			})
+		}
+	}
+}
+
+func TestCountryCodeKeyGenerator(t *testing.T) {
+	k := &countryCodeKeyGenerator{}
+	for _, tt := range []struct {
+		name   string
+		record mmdbtype.DataType
+		want   string
+	}{
+		{"country", mmdbtype.Map{"country": mmdbtype.Map{"iso_code": mmdbtype.String("CN")}}, "CN"},
+		{"ipinfo", mmdbtype.Map{"country_code": mmdbtype.String("US")}, "US"},
+		{"not a map", mmdbtype.String("CN"), ""},
+		{"no country", mmdbtype.Map{"continent": mmdbtype.Map{}}, ""},
+		{"no iso code", mmdbtype.Map{"country": mmdbtype.Map{"geoname_id": mmdbtype.Uint32(1)}}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := k.Key(tt.record)
+			if tt.want == "" {
+				if err == nil {
+					t.Fatalf("expected an error, got key %q", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tt.want {
+				t.Fatalf("key = %q, want %q", got, tt.want)
+			}
+		})
+	}
 }

@@ -280,13 +280,16 @@ func (m *mrs_out) convertToMrs(ipRanges []netipx.IPRange, w io.Writer) (err erro
 		return err
 	}
 
+	// Addresses are plain 16-byte arrays, so they are written directly.
 	for _, ipRange := range ipRanges {
-		err = binary.Write(encoder, binary.BigEndian, ipRange.From().As16())
+		from := ipRange.From().As16()
+		_, err = encoder.Write(from[:])
 		if err != nil {
 			return err
 		}
 
-		err = binary.Write(encoder, binary.BigEndian, ipRange.To().As16())
+		to := ipRange.To().As16()
+		_, err = encoder.Write(to[:])
 		if err != nil {
 			return err
 		}
