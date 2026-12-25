@@ -126,6 +126,9 @@ func (m *mrs_out) GetDescription() string {
 }
 
 func (m *mrs_out) Output(container lib.Container) error {
+	// All the files are compressed by one and the same encoder.
+	encoder := new(mrsEncoder)
+
 	for _, name := range m.filterAndSortList(container) {
 		entry, found := container.GetEntry(name)
 		if !found {
@@ -133,7 +136,7 @@ func (m *mrs_out) Output(container lib.Container) error {
 			continue
 		}
 
-		if err := m.generate(entry); err != nil {
+		if err := m.generate(entry, encoder); err != nil {
 			return fmt.Errorf("❌ [type %s | action %s] %w", m.Type, m.Action, err)
 		}
 	}
@@ -185,7 +188,7 @@ func (m *mrs_out) filterAndSortList(container lib.Container) []string {
 	return list
 }
 
-func (m *mrs_out) generate(entry lib.Entry) error {
+func (m *mrs_out) generate(entry lib.Entry, encoder *mrsEncoder) error {
 	ipRanges, err := entry.MarshalIPRange(lib.GetIgnoreIPType(m.OnlyIPType))
 	if err != nil {
 		return err
@@ -196,14 +199,14 @@ func (m *mrs_out) generate(entry lib.Entry) error {
 	}
 
 	filename := strings.ToLower(entry.GetName()) + ".mrs"
-	if err := m.writeFile(filename, ipRanges); err != nil {
+	if err := m.writeFile(filename, ipRanges, encoder); err != nil {
 		return err
 	}
 
 	return nil
 }
 
-func (m *mrs_out) writeFile(filename string, ipRanges []netipx.IPRange) error {
+func (m *mrs_out) writeFile(filename string, ipRanges []netipx.IPRange, encoder *mrsEncoder) error {
 	if err := os.MkdirAll(m.OutputDir, 0755); err != nil {
 		return err
 	}
@@ -214,7 +217,7 @@ func (m *mrs_out) writeFile(filename string, ipRanges []netipx.IPRange) error {
 	}
 	defer f.Close()
 
-	err = m.convertToMrs(ipRanges, f)
+	err = encoder.encode(ipRanges, f)
 	if err != nil {
 		return err
 	}
@@ -225,7 +228,37 @@ func (m *mrs_out) writeFile(filename string, ipRanges []netipx.IPRange) error {
 }
 
 func (m *mrs_out) convertToMrs(ipRanges []netipx.IPRange, w io.Writer) (err error) {
-	encoder, err := zstd.NewWriter(w)
+	return new(mrsEncoder).encode(ipRanges, w)
+}
+
+// mrsEncoder converts IP ranges to MRS format.
+//
+// Creating a zstd encoder is costly, as it allocates and clears tens of megabytes
+// of memory, which takes much more time than compressing a small file. So the zstd
+// encoder is created only once, and reset to be reused for the next file, which makes
+// it compress the next file as a new and independent stream, just as a new one does.
+type mrsEncoder struct {
+	zstd *zstd.Encoder
+}
+
+// reset returns the zstd encoder that compresses a new stream to w.
+func (e *mrsEncoder) reset(w io.Writer) (*zstd.Encoder, error) {
+	if e.zstd == nil {
+		encoder, err := zstd.NewWriter(w)
+		if err != nil {
+			return nil, err
+		}
+		e.zstd = encoder
+		return encoder, nil
+	}
+
+	e.zstd.Reset(w)
+	return e.zstd, nil
+}
+
+// encode converts ipRanges to MRS format and writes the result to w.
+func (e *mrsEncoder) encode(ipRanges []netipx.IPRange, w io.Writer) (err error) {
+	encoder, err := e.reset(w)
 	if err != nil {
 		return err
 	}
@@ -235,62 +268,44 @@ func (m *mrs_out) convertToMrs(ipRanges []netipx.IPRange, w io.Writer) (err erro
 		}
 	}()
 
+	// The uncompressed data is assembled in memory and handed over to the encoder
+	// in one go, rather than in hundreds of thousands of tiny writes. The encoder
+	// splits its input into blocks of a fixed size by itself, so the compressed
+	// data does not depend on how the input is passed to it.
+	const headerSize = len(mrsMagicBytes) + 1 + 8 + 8 + 1 + 8
+	const rangeSize = 16 + 16
+
+	data := make([]byte, 0, headerSize+len(ipRanges)*rangeSize)
+
 	// header
-	_, err = encoder.Write(mrsMagicBytes[:])
-	if err != nil {
-		return err
-	}
+	data = append(data, mrsMagicBytes[:]...)
 
 	// behavior
-	_, err = encoder.Write([]byte{1}) // RuleBehavior IPCIDR = 1
-	if err != nil {
-		return err
-	}
+	data = append(data, 1) // RuleBehavior IPCIDR = 1
 
 	// count
-	count := int64(len(ipRanges))
-	err = binary.Write(encoder, binary.BigEndian, count)
-	if err != nil {
-		return err
-	}
+	data = binary.BigEndian.AppendUint64(data, uint64(len(ipRanges)))
 
 	// extra (reserved for future using)
-	var extra []byte
-	err = binary.Write(encoder, binary.BigEndian, int64(len(extra)))
-	if err != nil {
-		return err
-	}
-	_, err = encoder.Write(extra)
-	if err != nil {
-		return err
-	}
+	data = binary.BigEndian.AppendUint64(data, 0)
 
 	//
 	// rule
 	//
 	// version
-	_, err = encoder.Write([]byte{1})
-	if err != nil {
-		return err
-	}
+	data = append(data, 1)
 
 	// rule length
-	err = binary.Write(encoder, binary.BigEndian, int64(len(ipRanges)))
-	if err != nil {
-		return err
-	}
+	data = binary.BigEndian.AppendUint64(data, uint64(len(ipRanges)))
 
 	for _, ipRange := range ipRanges {
-		err = binary.Write(encoder, binary.BigEndian, ipRange.From().As16())
-		if err != nil {
-			return err
-		}
+		from := ipRange.From().As16()
+		data = append(data, from[:]...)
 
-		err = binary.Write(encoder, binary.BigEndian, ipRange.To().As16())
-		if err != nil {
-			return err
-		}
+		to := ipRange.To().As16()
+		data = append(data, to[:]...)
 	}
 
-	return nil
+	_, err = encoder.Write(data)
+	return err
 }

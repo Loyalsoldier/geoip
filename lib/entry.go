@@ -35,6 +35,82 @@ type entry struct {
 	ipv6Builder *netipx.IPSetBuilder
 	ipv4Set     *netipx.IPSet
 	ipv6Set     *netipx.IPSet
+
+	// The marshalled forms of ipv4Set and ipv6Set, which are generated
+	// on demand and reused as long as the sets remain the same.
+	ipv4Marshalled marshalledIPSet
+	ipv6Marshalled marshalledIPSet
+}
+
+// marshalledIPSet caches the marshalled forms of an IP set.
+//
+// An IP set is immutable, so its marshalled forms never change. Marshalling
+// is expensive for large sets, and a set is usually marshalled many times,
+// once by every output format.
+//
+// The cached slices are never handed out, callers always get their own copy.
+type marshalledIPSet struct {
+	// set is the IP set that the cached forms are generated from.
+	// The cache is invalid for any other set.
+	set *netipx.IPSet
+
+	prefixes []netip.Prefix
+	text     []string
+	hasText  bool
+}
+
+// prefixesOf returns the prefixes of set.
+// The returned slice is shared and must not be modified.
+func (m *marshalledIPSet) prefixesOf(set *netipx.IPSet) []netip.Prefix {
+	if m.set != set {
+		*m = marshalledIPSet{set: set, prefixes: appendIPSetPrefixes(nil, set)}
+	}
+	return m.prefixes
+}
+
+// textOf returns the prefixes of set in CIDR notation.
+// The returned slice is shared and must not be modified.
+func (m *marshalledIPSet) textOf(set *netipx.IPSet) []string {
+	prefixes := m.prefixesOf(set)
+	if !m.hasText {
+		m.text = marshalPrefixesText(prefixes)
+		m.hasText = true
+	}
+	return m.text
+}
+
+// marshalPrefixesText returns the string forms of prefixes, which are
+// the same as the ones returned by netip.Prefix.String.
+//
+// All the strings share one block of memory, so that only a few allocations
+// are needed no matter how many prefixes there are.
+func marshalPrefixesText(prefixes []netip.Prefix) []string {
+	if len(prefixes) == 0 {
+		return nil
+	}
+
+	// "255.255.255.255/32" is the longest IPv4 prefix, and an IPv6 prefix
+	// seldom needs more than this as it is usually written in compressed form.
+	buf := make([]byte, 0, len(prefixes)*len("255.255.255.255/32"))
+	ends := make([]int, len(prefixes))
+	for i, prefix := range prefixes {
+		if prefix.IsValid() {
+			buf = prefix.AppendTo(buf)
+		} else {
+			buf = append(buf, prefix.String()...)
+		}
+		ends[i] = len(buf)
+	}
+
+	all := string(buf)
+	text := make([]string, len(prefixes))
+	start := 0
+	for i, end := range ends {
+		text[i] = all[start:end]
+		start = end
+	}
+
+	return text
 }
 
 func NewEntry(name string) Entry {
@@ -154,166 +230,185 @@ func (e *entry) GetIPv6Set() (*netipx.IPSet, error) {
 	return nil, fmt.Errorf("entry %s has no ipv6 set", e.GetName())
 }
 
-func (e *entry) getPrefixFromAddr(src netip.Addr) (*netip.Prefix, IPType, error) {
+// processPrefix converts src to a prefix and reports its IP type.
+func (e *entry) processPrefix(src any) (*netip.Prefix, IPType, error) {
+	prefix, ipType, err := parsePrefix(src)
+	if err != nil {
+		return nil, "", err
+	}
+
+	return &prefix, ipType, nil
+}
+
+func prefixFromAddr(src netip.Addr) (netip.Prefix, IPType, error) {
 	src = src.Unmap()
 	switch {
 	case src.Is4():
-		prefix := netip.PrefixFrom(src, 32)
-		return &prefix, IPv4, nil
+		return netip.PrefixFrom(src, 32), IPv4, nil
 
 	case src.Is6():
-		prefix := netip.PrefixFrom(src, 128)
-		return &prefix, IPv6, nil
+		return netip.PrefixFrom(src, 128), IPv6, nil
 
 	default:
-		return nil, "", ErrInvalidIPType
+		return netip.Prefix{}, "", ErrInvalidIPType
 	}
 }
 
-func (e *entry) getPrefixFromIP(src net.IP) (*netip.Prefix, IPType, error) {
+func prefixFromIP(src net.IP) (netip.Prefix, IPType, error) {
 	ip, ok := netip.AddrFromSlice(src)
 	if !ok {
-		return nil, "", ErrInvalidIP
+		return netip.Prefix{}, "", ErrInvalidIP
 	}
 
-	return e.getPrefixFromAddr(ip)
+	return prefixFromAddr(ip)
 }
 
-func (e *entry) getPrefixFromIPNet(src net.IPNet) (*netip.Prefix, IPType, error) {
+func prefixFromIPNet(src net.IPNet) (netip.Prefix, IPType, error) {
 	ip, ok := netip.AddrFromSlice(src.IP)
 	if !ok {
-		return nil, "", ErrInvalidIPNet
+		return netip.Prefix{}, "", ErrInvalidIPNet
 	}
 
 	ones, bits := src.Mask.Size()
 	switch {
 	case bits == 32 && ip.Unmap().Is4():
-		prefix := netip.PrefixFrom(ip.Unmap(), ones).Masked()
-		return &prefix, IPv4, nil
+		return netip.PrefixFrom(ip.Unmap(), ones).Masked(), IPv4, nil
 
 	case bits == 128 && ip.Is4In6():
 		if ones < 96 {
-			return nil, "", ErrInvalidPrefix
+			return netip.Prefix{}, "", ErrInvalidPrefix
 		}
-		prefix := netip.PrefixFrom(ip.Unmap(), ones-96).Masked()
-		return &prefix, IPv4, nil
+		return netip.PrefixFrom(ip.Unmap(), ones-96).Masked(), IPv4, nil
 
 	case bits == 128 && ip.Is6():
-		prefix := netip.PrefixFrom(ip, ones).Masked()
-		return &prefix, IPv6, nil
+		return netip.PrefixFrom(ip, ones).Masked(), IPv6, nil
 
 	default:
-		return nil, "", ErrInvalidIPNet
+		return netip.Prefix{}, "", ErrInvalidIPNet
 	}
 }
 
-func (e *entry) getPrefixFromPrefix(src netip.Prefix) (*netip.Prefix, IPType, error) {
+func prefixFromPrefix(src netip.Prefix) (netip.Prefix, IPType, error) {
 	ip := src.Addr()
 	switch {
 	case ip.Is4():
 		prefix, err := ip.Prefix(src.Bits())
 		if err != nil {
-			return nil, "", ErrInvalidPrefix
+			return netip.Prefix{}, "", ErrInvalidPrefix
 		}
-		return &prefix, IPv4, nil
+		return prefix, IPv4, nil
 
 	case ip.Is4In6():
 		ip = ip.Unmap()
 		bits := src.Bits()
 		if bits < 96 {
-			return nil, "", ErrInvalidPrefix
+			return netip.Prefix{}, "", ErrInvalidPrefix
 		}
-		prefix := netip.PrefixFrom(ip, bits-96).Masked()
-		return &prefix, IPv4, nil
+		return netip.PrefixFrom(ip, bits-96).Masked(), IPv4, nil
 
 	case ip.Is6():
 		prefix, err := ip.Prefix(src.Bits())
 		if err != nil {
-			return nil, "", ErrInvalidPrefix
+			return netip.Prefix{}, "", ErrInvalidPrefix
 		}
-		return &prefix, IPv6, nil
+		return prefix, IPv6, nil
 
 	default:
-		return nil, "", ErrInvalidIPType
+		return netip.Prefix{}, "", ErrInvalidIPType
 	}
 }
 
-func (e *entry) getPrefixFromString(src string) (*netip.Prefix, IPType, error) {
-	src, _, _ = strings.Cut(src, "#")
-	src, _, _ = strings.Cut(src, "//")
-	src, _, _ = strings.Cut(src, "/*")
-	src = strings.TrimSpace(src)
+// trimComment returns s without the comment in it, which starts with
+// the first one of "#", "//" and "/*", and continues to the end of s.
+func trimComment(s string) string {
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '#':
+			return s[:i]
+		case '/':
+			if i+1 < len(s) && (s[i+1] == '/' || s[i+1] == '*') {
+				return s[:i]
+			}
+		}
+	}
+
+	return s
+}
+
+func prefixFromString(src string) (netip.Prefix, IPType, error) {
+	src = strings.TrimSpace(trimComment(src))
 	if src == "" {
-		return nil, "", ErrCommentLine
+		return netip.Prefix{}, "", ErrCommentLine
 	}
 
 	if strings.Contains(src, "/") { // src is CIDR notation
 		prefix, err := netip.ParsePrefix(src)
 		if err != nil {
-			return nil, "", ErrInvalidCIDR
+			return netip.Prefix{}, "", ErrInvalidCIDR
 		}
 
-		return e.getPrefixFromPrefix(prefix)
+		return prefixFromPrefix(prefix)
 	}
 
 	// src is IP address
 	ip, err := netip.ParseAddr(src)
 	if err != nil {
-		return nil, "", ErrInvalidIP
+		return netip.Prefix{}, "", ErrInvalidIP
 	}
 
-	return e.getPrefixFromAddr(ip)
+	return prefixFromAddr(ip)
 }
 
-func (e *entry) processPrefix(src any) (*netip.Prefix, IPType, error) {
+// parsePrefix converts src to a prefix and reports its IP type.
+func parsePrefix(src any) (netip.Prefix, IPType, error) {
 	switch src := src.(type) {
 	case net.IP:
-		return e.getPrefixFromIP(src)
+		return prefixFromIP(src)
 
 	case *net.IP:
 		if src == nil {
-			return nil, "", ErrInvalidPrefixType
+			return netip.Prefix{}, "", ErrInvalidPrefixType
 		}
-		return e.getPrefixFromIP(*src)
+		return prefixFromIP(*src)
 
 	case net.IPNet:
-		return e.getPrefixFromIPNet(src)
+		return prefixFromIPNet(src)
 
 	case *net.IPNet:
 		if src == nil {
-			return nil, "", ErrInvalidPrefixType
+			return netip.Prefix{}, "", ErrInvalidPrefixType
 		}
-		return e.getPrefixFromIPNet(*src)
+		return prefixFromIPNet(*src)
 
 	case netip.Addr:
-		return e.getPrefixFromAddr(src)
+		return prefixFromAddr(src)
 
 	case *netip.Addr:
 		if src == nil {
-			return nil, "", ErrInvalidPrefixType
+			return netip.Prefix{}, "", ErrInvalidPrefixType
 		}
-		return e.getPrefixFromAddr(*src)
+		return prefixFromAddr(*src)
 
 	case netip.Prefix:
-		return e.getPrefixFromPrefix(src)
+		return prefixFromPrefix(src)
 
 	case *netip.Prefix:
 		if src == nil {
-			return nil, "", ErrInvalidPrefixType
+			return netip.Prefix{}, "", ErrInvalidPrefixType
 		}
-		return e.getPrefixFromPrefix(*src)
+		return prefixFromPrefix(*src)
 
 	case string:
-		return e.getPrefixFromString(src)
+		return prefixFromString(src)
 
 	case *string:
 		if src == nil {
-			return nil, "", ErrInvalidPrefixType
+			return netip.Prefix{}, "", ErrInvalidPrefixType
 		}
-		return e.getPrefixFromString(*src)
+		return prefixFromString(*src)
 
 	default:
-		return nil, "", ErrInvalidPrefixType
+		return netip.Prefix{}, "", ErrInvalidPrefixType
 	}
 }
 
@@ -322,7 +417,7 @@ func (e *entry) AddPrefix(cidr any) error {
 		return ErrFinalEntry
 	}
 
-	prefix, ipType, err := e.processPrefix(cidr)
+	prefix, ipType, err := parsePrefix(cidr)
 	if err == ErrCommentLine {
 		return nil
 	}
@@ -335,13 +430,13 @@ func (e *entry) AddPrefix(cidr any) error {
 		if !e.HasIPv4Builder() {
 			e.ipv4Builder = new(netipx.IPSetBuilder)
 		}
-		e.ipv4Builder.AddPrefix(*prefix)
+		e.ipv4Builder.AddPrefix(prefix)
 
 	case IPv6:
 		if !e.HasIPv6Builder() {
 			e.ipv6Builder = new(netipx.IPSetBuilder)
 		}
-		e.ipv6Builder.AddPrefix(*prefix)
+		e.ipv6Builder.AddPrefix(prefix)
 	}
 
 	return nil
@@ -352,7 +447,7 @@ func (e *entry) RemovePrefix(cidr any) error {
 		return ErrFinalEntry
 	}
 
-	prefix, ipType, err := e.processPrefix(cidr)
+	prefix, ipType, err := parsePrefix(cidr)
 	if err == ErrCommentLine {
 		return nil
 	}
@@ -363,12 +458,12 @@ func (e *entry) RemovePrefix(cidr any) error {
 	switch ipType {
 	case IPv4:
 		if e.HasIPv4Builder() {
-			e.ipv4Builder.RemovePrefix(*prefix)
+			e.ipv4Builder.RemovePrefix(prefix)
 		}
 
 	case IPv6:
 		if e.HasIPv6Builder() {
-			e.ipv6Builder.RemovePrefix(*prefix)
+			e.ipv6Builder.RemovePrefix(prefix)
 		}
 	}
 
@@ -546,10 +641,10 @@ func (e *entry) MarshalPrefix(opts ...IgnoreIPOption) ([]netip.Prefix, error) {
 
 	var ipv4Prefixes, ipv6Prefixes []netip.Prefix
 	if !disableIPv4 && e.hasIPv4Set() {
-		ipv4Prefixes = e.ipv4Set.Prefixes()
+		ipv4Prefixes = e.ipv4Marshalled.prefixesOf(e.ipv4Set)
 	}
 	if !disableIPv6 && e.hasIPv6Set() {
-		ipv6Prefixes = e.ipv6Set.Prefixes()
+		ipv6Prefixes = e.ipv6Marshalled.prefixesOf(e.ipv6Set)
 	}
 
 	prefixes := make([]netip.Prefix, 0, len(ipv4Prefixes)+len(ipv6Prefixes))
@@ -590,15 +685,27 @@ func (e *entry) MarshalIPRange(opts ...IgnoreIPOption) ([]netipx.IPRange, error)
 }
 
 func (e *entry) MarshalText(opts ...IgnoreIPOption) ([]string, error) {
-	prefixes, err := e.MarshalPrefix(opts...)
-	if err != nil {
+	disableIPv4, disableIPv6 := e.getDisabledIPTypes(opts...)
+
+	if err := e.buildIPSet(); err != nil {
 		return nil, err
 	}
 
-	cidrList := make([]string, 0, len(prefixes))
-	for _, prefix := range prefixes {
-		cidrList = append(cidrList, prefix.String())
+	var ipv4Text, ipv6Text []string
+	if !disableIPv4 && e.hasIPv4Set() {
+		ipv4Text = e.ipv4Marshalled.textOf(e.ipv4Set)
+	}
+	if !disableIPv6 && e.hasIPv6Set() {
+		ipv6Text = e.ipv6Marshalled.textOf(e.ipv6Set)
 	}
 
-	return cidrList, nil
+	cidrList := make([]string, 0, len(ipv4Text)+len(ipv6Text))
+	cidrList = append(cidrList, ipv4Text...)
+	cidrList = append(cidrList, ipv6Text...)
+
+	if len(cidrList) > 0 {
+		return cidrList, nil
+	}
+
+	return nil, fmt.Errorf("entry %s has no prefix", e.GetName())
 }

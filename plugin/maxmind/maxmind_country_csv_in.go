@@ -226,6 +226,9 @@ func (g *geolite2_country_csv_in) process(file string, ccMap map[string]string, 
 	defer f.Close()
 
 	reader := csv.NewReader(f)
+	// A record is not used any more once the next one is read,
+	// so there is no need to allocate memory for every record.
+	reader.ReuseRecord = true
 	// skip header line of the CSV
 	if _, err := reader.Read(); err != nil {
 		return fmt.Errorf("failed to read country CSV header: %w", err)
@@ -272,7 +275,9 @@ func (g *geolite2_country_csv_in) process(file string, ccMap map[string]string, 
 			return err
 		}
 
-		entries[countryCode] = entry
+		if !got {
+			entries[countryCode] = entry
+		}
 	}
 
 	return nil
