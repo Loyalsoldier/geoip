@@ -257,7 +257,7 @@ func TestHelperFatal(t *testing.T) {
 }
 
 func TestRootCommands(t *testing.T) {
-	want := []string{"convert", "list", "lookup", "merge"}
+	want := []string{"compare", "convert", "list", "lookup", "merge"}
 	var got []string
 	for _, c := range rootCmd.Commands() {
 		if slices.Contains(want, c.Name()) {
