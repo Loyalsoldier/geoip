@@ -236,7 +236,12 @@ func (c *container) lookup(addrOrPrefix any, iptype IPType, searchList ...string
 
 		switch addrOrPrefix := addrOrPrefix.(type) {
 		case netip.Prefix:
-			if found := ipset.ContainsPrefix(addrOrPrefix); found {
+			// Contains uses a binary search. If even one address is absent,
+			// there's no need for ContainsPrefix to scan the ranges.
+			if !ipset.Contains(addrOrPrefix.Addr()) {
+				continue
+			}
+			if addrOrPrefix.IsSingleIP() || ipset.ContainsPrefix(addrOrPrefix) {
 				isfound = true
 				result = append(result, name)
 			}

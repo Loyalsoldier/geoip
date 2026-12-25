@@ -256,7 +256,22 @@ func (g *geolite2_country_mmdb_out) GetExtraInfo() (map[string]any, error) {
 	}
 
 	infoList := make(map[string]any)
+	// Only skip identical records. Distinct records for the same country
+	// must still be decoded, in network order, for validation and precedence.
+	seen := make(map[uintptr]bool)
 	for network := range db.Networks() {
+		if err := network.Err(); err != nil {
+			return nil, err
+		}
+		offset := network.Offset()
+		if seen[offset] {
+			continue
+		}
+		if len(seen) == maxCachedMMDBOffsets {
+			clear(seen)
+		}
+		seen[offset] = true
+
 		switch g.Type {
 		case TypeGeoLite2CountryMMDBOut:
 			var record geoip2.Country

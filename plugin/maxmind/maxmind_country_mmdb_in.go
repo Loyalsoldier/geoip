@@ -16,6 +16,10 @@ const (
 	DescGeoLite2CountryMMDBIn = "Convert MaxMind mmdb database to other formats"
 )
 
+// Keep room for country records and their variants without retaining an
+// offset for every network in databases with high-cardinality ASN metadata.
+const maxCachedMMDBOffsets = 1024
+
 func init() {
 	lib.RegisterInputConfigCreator(TypeGeoLite2CountryMMDBIn, func(action lib.Action, data json.RawMessage) (lib.InputConverter, error) {
 		return NewGeoLite2CountryMMDBInFromBytes(action, data)
@@ -109,37 +113,24 @@ func (g *geolite2_country_mmdb_in) generateEntries(content []byte, entries map[s
 		return err
 	}
 
+	// Networks can share a data record, but each has its own prefix.
+	names := make(map[uintptr]string)
 	for network := range db.Networks() {
-		var name string
-		var err error
+		if err := network.Err(); err != nil {
+			return err
+		}
 
-		switch g.Type {
-		case TypeGeoLite2CountryMMDBIn, TypeDBIPCountryMMDBIn:
-			var record geoip2.Country
-			err = network.Decode(&record)
+		offset := network.Offset()
+		name, cached := names[offset]
+		if !cached {
+			name, err = g.countryCode(network)
 			if err != nil {
 				return err
 			}
-
-			switch {
-			case strings.TrimSpace(record.Country.ISOCode) != "":
-				name = strings.ToUpper(strings.TrimSpace(record.Country.ISOCode))
-			case strings.TrimSpace(record.RegisteredCountry.ISOCode) != "":
-				name = strings.ToUpper(strings.TrimSpace(record.RegisteredCountry.ISOCode))
-			case strings.TrimSpace(record.RepresentedCountry.ISOCode) != "":
-				name = strings.ToUpper(strings.TrimSpace(record.RepresentedCountry.ISOCode))
+			if len(names) == maxCachedMMDBOffsets {
+				clear(names)
 			}
-
-		case TypeIPInfoCountryMMDBIn:
-			var record ipInfoLite
-			err = network.Decode(&record)
-			if err != nil {
-				return err
-			}
-			name = strings.ToUpper(strings.TrimSpace(record.CountryCode))
-
-		default:
-			return lib.ErrNotSupportedFormat
+			names[offset] = name
 		}
 
 		if name == "" || !network.Found() {
@@ -163,4 +154,28 @@ func (g *geolite2_country_mmdb_in) generateEntries(content []byte, entries map[s
 	}
 
 	return nil
+}
+
+func (g *geolite2_country_mmdb_in) countryCode(network maxminddb.Result) (string, error) {
+	switch g.Type {
+	case TypeGeoLite2CountryMMDBIn, TypeDBIPCountryMMDBIn:
+		var record geoip2.Country
+		if err := network.Decode(&record); err != nil {
+			return "", err
+		}
+		for _, code := range [...]string{record.Country.ISOCode, record.RegisteredCountry.ISOCode, record.RepresentedCountry.ISOCode} {
+			if code = strings.TrimSpace(code); code != "" {
+				return strings.ToUpper(code), nil
+			}
+		}
+		return "", nil
+	case TypeIPInfoCountryMMDBIn:
+		var record ipInfoLite
+		if err := network.Decode(&record); err != nil {
+			return "", err
+		}
+		return strings.ToUpper(strings.TrimSpace(record.CountryCode)), nil
+	default:
+		return "", lib.ErrNotSupportedFormat
+	}
 }

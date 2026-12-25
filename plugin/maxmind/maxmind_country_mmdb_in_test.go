@@ -264,6 +264,25 @@ func TestMMDBInInputContainerErrors(t *testing.T) {
 	}
 }
 
+func TestMMDBReadersValidateDistinctRecordsForSameCountry(t *testing.T) {
+	// The first two networks share a valid record. The third has the same
+	// country code, but an invalid field that only a full decode will catch.
+	db := buildMMDB(t, "GeoLite2-Country",
+		mmdbRecord{"1.0.0.0/24", mmdbCountry("CN")},
+		mmdbRecord{"2.0.0.0/24", mmdbCountry("CN")},
+		mmdbRecord{"3.0.0.0/24", mmdbtype.Map{"country": mmdbtype.Map{
+			"iso_code": mmdbtype.String("CN"), "geoname_id": mmdbtype.String("invalid"),
+		}}},
+	)
+	path := writeTempFile(t, "country.mmdb", db)
+	in := geolite2_country_mmdb_in{Type: TypeGeoLite2CountryMMDBIn, Action: lib.ActionAdd, URI: path}
+	_, err := in.Input(lib.NewContainer())
+	assertError(t, err, "geoname_id")
+	out := geolite2_country_mmdb_out{Type: TypeGeoLite2CountryMMDBOut, SourceMMDBURI: path}
+	_, err = out.GetExtraInfo()
+	assertError(t, err, "geoname_id")
+}
+
 func TestMMDBInInputURI(t *testing.T) {
 	db := buildMMDB(t, "IPInfo-Lite", ipinfoRecords...)
 	baseURL := newFileServer(t, map[string][]byte{"/country.mmdb": db})
