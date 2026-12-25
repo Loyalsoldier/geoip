@@ -65,6 +65,21 @@ This project releases various formats of GeoIP files automatically every Thursda
   - `geoip:twitter`（`GEOIP,TWITTER`）
   - `geoip:tor`（`GEOIP,TOR`）
 
+## 适用软件
+
+### 命令行软件
+
+[Nginx](https://nginx.org)、[V2Ray](https://github.com/v2fly/v2ray-core)、[Xray](https://github.com/XTLS/Xray-core)、[Clash](https://github.com/Dreamacro/clash)、[mihomo](https://github.com/MetaCubeX/mihomo/tree/Meta)、[sing-box](https://github.com/SagerNet/sing-box)、[hysteria](https://github.com/HyNetworks/hysteria)、[Trojan-Go](https://github.com/p4gefau1t/trojan-go)、[dae](https://github.com/daeuniverse/dae)
+
+### 图形用户界面（GUI）软件
+
+- **Windows**：[FlClash](https://github.com/concord-net/FlClash)、[clash-party](https://github.com/mihomo-party-org/clash-party)、[clash-verge-rev](https://github.com/clash-verge-rev/clash-verge-rev)、[v2rayN](https://github.com/2dust/v2rayn)、[v2rayA](https://github.com/v2rayA/v2rayA)、[sing-box](https://sing-box.sagernet.org/zh-Hans/docs/clients)
+- **Linux**：[FlClash](https://github.com/concord-net/FlClash)、[clash-party](https://github.com/mihomo-party-org/clash-party)、[clash-verge-rev](https://github.com/clash-verge-rev/clash-verge-rev)、[v2rayN](https://github.com/2dust/v2rayn)、[v2rayA](https://github.com/v2rayA/v2rayA)、[sing-box](https://sing-box.sagernet.org/zh-Hans/docs/clients)
+- **macOS**：[FlClash](https://github.com/concord-net/FlClash)、[clash-party](https://github.com/mihomo-party-org/clash-party)、[clash-verge-rev](https://github.com/clash-verge-rev/clash-verge-rev)、[ClashMac](https://github.com/666OS/ClashMac)、[v2rayN](https://github.com/2dust/v2rayn)、[v2rayA](https://github.com/v2rayA/v2rayA)、[sing-box](https://sing-box.sagernet.org/zh-Hans/docs/clients)、[Surge](https://nssurge.com)
+- **iOS** / **iPadOS**：[Shadowrocket](https://apps.apple.com/us/app/id932747118)、[Quantumult X](https://apps.apple.com/us/app/id1443988620)、[Loon](https://apps.apple.com/us/app/id1373567447)、[Stash](https://apps.apple.com/us/app/id1596063349)、[Surge](https://nssurge.com)、[sing-box](https://sing-box.sagernet.org/zh-Hans/docs/clients)、[Clash（非官方原版）](https://apps.apple.com/us/app/id6794257189)
+- **Android**：[FlClash](https://github.com/concord-net/FlClash)、[ClashMetaForAndroid](https://github.com/MetaCubeX/ClashMetaForAndroid)、[sing-box](https://sing-box.sagernet.org/zh-Hans/docs/clients)
+- **OpenWrt**：[OpenClash](https://github.com/vernesong/OpenClash)、[openwrt-passwall](https://github.com/Openwrt-Passwall/openwrt-passwall)、[openwrt-passwall2](https://github.com/Openwrt-Passwall/openwrt-passwall2)、[OpenWrt-nikki](https://github.com/nikkinikki-org/OpenWrt-nikki)、[OpenWrt-momo](https://github.com/nikkinikki-org/OpenWrt-momo)
+
 ## 下载地址与使用方法
 
 > [!NOTE]
@@ -80,9 +95,9 @@ This project releases various formats of GeoIP files automatically every Thursda
 ### V2Ray dat 使用方法
 
 <details>
-  <summary>点击查看在 <b>V2Ray</b> 和 <b>Xray-core</b> 中的使用方法</summary>
+  <summary>点击查看在 <b>V2Ray</b> 和 <b>Xray</b> 中的使用方法</summary>
   <br/>
-  <p>需要先下载 <code>.dat</code> 格式文件，并放置在程序目录内。</p>
+  <p>需要先下载 <code>.dat</code> 格式文件，并放置在相应的目录内。</p>
 
 ```json
 "routing": {
@@ -122,8 +137,15 @@ This project releases various formats of GeoIP files automatically every Thursda
 
 ```yaml
 geodata-mode: true
+geo-auto-update: true
+geo-update-interval: 24
 geox-url:
   geoip: "https://cdn.jsdelivr.net/gh/Loyalsoldier/geoip@release/geoip.dat"
+
+rules:
+  - GEOIP,PRIVATE,policy,no-resolve
+  - GEOIP,FACEBOOK,policy
+  - GEOIP,CN,policy,no-resolve
 ```
 
 </details>
@@ -171,7 +193,7 @@ proxy(geoip:us)
 
 ### V2Ray dat 下载地址
 
-> 适用于 [V2Ray](https://github.com/v2fly/v2ray-core)、[Xray-core](https://github.com/XTLS/Xray-core)、[mihomo](https://github.com/MetaCubeX/mihomo/tree/Meta)、[hysteria](https://github.com/apernet/hysteria)、[Trojan-Go](https://github.com/p4gefau1t/trojan-go)、[dae](https://github.com/daeuniverse/dae)。
+> 适用于 [V2Ray](https://github.com/v2fly/v2ray-core)、[Xray](https://github.com/XTLS/Xray-core)、[mihomo](https://github.com/MetaCubeX/mihomo/tree/Meta)、[hysteria](https://github.com/HyNetworks/hysteria)、[Trojan-Go](https://github.com/p4gefau1t/trojan-go)、[dae](https://github.com/daeuniverse/dae)。
 
 > 此 dat 格式文件不能用于 Nginx。
 
@@ -309,9 +331,18 @@ rules:
 
 ```yaml
 geodata-mode: false
+geo-auto-update: true
+geo-update-interval: 24
 geox-url:
   mmdb: "https://cdn.jsdelivr.net/gh/Loyalsoldier/geoip@release/Country.mmdb"
   asn: "https://cdn.jsdelivr.net/gh/Loyalsoldier/geoip@release/GeoLite2-ASN.mmdb"
+
+rules:
+  - GEOIP,PRIVATE,policy,no-resolve
+  - GEOIP,FACEBOOK,policy
+  - GEOIP,CN,policy,no-resolve
+  - IP-ASN,13335,policy
+  - IP-ASN,9808,policy,no-resolve
 ```
 
 </details>
