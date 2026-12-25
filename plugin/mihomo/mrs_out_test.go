@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"io"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -299,6 +300,51 @@ func TestMRSOut_Output(t *testing.T) {
 	}
 }
 
+func newTestEncoder(t *testing.T, w io.Writer) *zstd.Encoder {
+	t.Helper()
+	encoder, err := zstd.NewWriter(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoder
+}
+
+func TestMRSOutputIndependentStreams(t *testing.T) {
+	// Alternate single-block and multi-block files in the same export.
+	c := mrsOutputContainer(t, 2, 8192)
+	for _, name := range []string{"FIRST", "LIST000A", "SMALL"} {
+		e := lib.NewEntry(name)
+		if err := e.AddPrefix("192.0.2.0/24"); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Add(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := mrs_out{OutputDir: t.TempDir()}
+	if err := out.Output(c); err != nil {
+		t.Fatal(err)
+	}
+	for e := range c.Loop() {
+		name := strings.ToLower(e.GetName()) + ".mrs"
+		got, err := os.ReadFile(filepath.Join(out.OutputDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ranges, err := e.MarshalIPRange()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want bytes.Buffer
+		if err := convertToMrs(ranges, newTestEncoder(t, &want)); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want.Bytes()) {
+			t.Errorf("%s differs from a fresh encoder", name)
+		}
+	}
+}
+
 func TestMRSRoundTrip(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -329,7 +375,7 @@ func TestMRSRoundTrip(t *testing.T) {
 func TestMRSOut_WireFormat(t *testing.T) {
 	var buf bytes.Buffer
 	ipRange := netipx.RangeOfPrefix(netip.MustParsePrefix("1.0.0.0/24"))
-	if err := (&mrs_out{}).convertToMrs([]netipx.IPRange{ipRange}, &buf); err != nil {
+	if err := convertToMrs([]netipx.IPRange{ipRange}, newTestEncoder(t, &buf)); err != nil {
 		t.Fatal(err)
 	}
 	dec, err := zstd.NewReader(nil)
@@ -363,7 +409,7 @@ func TestMRSOut_convertToMrsWriteError(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ranges := slices.Repeat([]netipx.IPRange{ipRange}, tt.count)
-			if err := (&mrs_out{}).convertToMrs(ranges, errWriter{wantErr}); !errors.Is(err, wantErr) {
+			if err := convertToMrs(ranges, newTestEncoder(t, errWriter{wantErr})); !errors.Is(err, wantErr) {
 				t.Fatalf("convertToMrs() error = %v, want %v", err, wantErr)
 			}
 		})
@@ -396,9 +442,8 @@ func TestMRSOut_CompareWithOfficialMRS(t *testing.T) {
 			if err != nil {
 				t.Fatalf("MarshalIPRange: %v", err)
 			}
-			m := &mrs_out{}
 			var ours bytes.Buffer
-			if err := m.convertToMrs(ipRanges, &ours); err != nil {
+			if err := convertToMrs(ipRanges, newTestEncoder(t, &ours)); err != nil {
 				t.Fatalf("convertToMrs: %v", err)
 			}
 
