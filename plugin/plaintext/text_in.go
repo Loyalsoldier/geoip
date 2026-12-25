@@ -121,6 +121,8 @@ func (t *text_in) walkDir(dir string, entries map[string]lib.Entry) error {
 	return err
 }
 
+var entryNameRegexp = regexp.MustCompile(`^[a-zA-Z0-9_.\-]+$`)
+
 func (t *text_in) walkLocalFile(path, name string, entries map[string]lib.Entry) error {
 	entryName := ""
 	name = strings.TrimSpace(name)
@@ -130,7 +132,7 @@ func (t *text_in) walkLocalFile(path, name string, entries map[string]lib.Entry)
 		entryName = filepath.Base(path)
 
 		// check filename
-		if !regexp.MustCompile(`^[a-zA-Z0-9_.\-]+$`).MatchString(entryName) {
+		if !entryNameRegexp.MatchString(entryName) {
 			return fmt.Errorf("filename %s cannot be entry name, please remove special characters in it", entryName)
 		}
 

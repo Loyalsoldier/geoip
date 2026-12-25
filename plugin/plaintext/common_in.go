@@ -179,6 +179,16 @@ func (t *text_in) scanFile(reader io.Reader, entry lib.Entry) error {
 }
 
 func (t *text_in) scanFileForTextIn(reader io.Reader, entry lib.Entry) error {
+	// Prepare the prefixes and suffixes once instead of once per line.
+	prefixes := make([]string, 0, len(t.RemovePrefixesInLine))
+	for _, prefix := range t.RemovePrefixesInLine {
+		prefixes = append(prefixes, strings.ToLower(strings.TrimSpace(prefix)))
+	}
+	suffixes := make([]string, 0, len(t.RemoveSuffixesInLine))
+	for _, suffix := range t.RemoveSuffixesInLine {
+		suffixes = append(suffixes, strings.ToLower(strings.TrimSpace(suffix)))
+	}
+
 	scanner := bufio.NewScanner(reader)
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -192,11 +202,11 @@ func (t *text_in) scanFileForTextIn(reader io.Reader, entry lib.Entry) error {
 		}
 
 		line = strings.ToLower(line)
-		for _, prefix := range t.RemovePrefixesInLine {
-			line = strings.TrimSpace(strings.TrimPrefix(line, strings.ToLower(strings.TrimSpace(prefix))))
+		for _, prefix := range prefixes {
+			line = strings.TrimSpace(strings.TrimPrefix(line, prefix))
 		}
-		for _, suffix := range t.RemoveSuffixesInLine {
-			line = strings.TrimSpace(strings.TrimSuffix(line, strings.ToLower(strings.TrimSpace(suffix))))
+		for _, suffix := range suffixes {
+			line = strings.TrimSpace(strings.TrimSuffix(line, suffix))
 		}
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -268,11 +278,10 @@ func (t *text_in) scanFileForClashClassicalRuleSetIn(reader io.Reader, entry lib
 		// IP-CIDR,162.208.16.0/24,no-resolve
 		// IP-CIDR6,2a0b:e40:1::/48,no-resolve
 		if strings.HasPrefix(line, "ip-cidr,") || strings.HasPrefix(line, "ip-cidr6,") {
-			parts := strings.Split(line, ",")
-			if len(parts) < 2 {
-				continue
-			}
-			line = strings.TrimSpace(parts[1])
+			// The CIDR is between the first and the second comma.
+			_, line, _ = strings.Cut(line, ",")
+			line, _, _ = strings.Cut(line, ",")
+			line = strings.TrimSpace(line)
 			if line == "" {
 				continue
 			}
@@ -304,11 +313,10 @@ func (t *text_in) scanFileForSurgeRuleSetIn(reader io.Reader, entry lib.Entry) e
 		// IP-CIDR,162.208.16.0/24,no-resolve
 		// IP-CIDR6,2a0b:e40:1::/48,no-resolve
 		if strings.HasPrefix(line, "ip-cidr,") || strings.HasPrefix(line, "ip-cidr6,") {
-			parts := strings.Split(line, ",")
-			if len(parts) < 2 {
-				continue
-			}
-			line = strings.TrimSpace(parts[1])
+			// The CIDR is between the first and the second comma.
+			_, line, _ = strings.Cut(line, ",")
+			line, _, _ = strings.Cut(line, ",")
+			line = strings.TrimSpace(line)
 			if line == "" {
 				continue
 			}

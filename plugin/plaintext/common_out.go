@@ -159,7 +159,16 @@ func (t *text_out) marshalBytes(entry lib.Entry) ([]byte, error) {
 		return nil, err
 	}
 
+	// Allocate the buffer once: no output format adds more than
+	// the prefix, the suffix and 16 bytes to a line.
+	size := len("payload:\n")
+	for _, cidr := range entryCidr {
+		size += len(cidr)
+	}
+	size += len(entryCidr) * (len(t.AddPrefixInLine) + len(t.AddSuffixInLine) + 16)
+
 	var buf bytes.Buffer
+	buf.Grow(size)
 	switch t.Type {
 	case TypeTextOut:
 		err = t.marshalBytesForTextOut(&buf, entryCidr)
