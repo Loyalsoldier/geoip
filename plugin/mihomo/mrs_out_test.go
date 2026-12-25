@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -329,7 +330,7 @@ func TestMRSRoundTrip(t *testing.T) {
 func TestMRSOut_WireFormat(t *testing.T) {
 	var buf bytes.Buffer
 	ipRange := netipx.RangeOfPrefix(netip.MustParsePrefix("1.0.0.0/24"))
-	if err := (&mrs_out{}).convertToMrs([]netipx.IPRange{ipRange}, &buf); err != nil {
+	if err := writeMRS(newTestMRSEncoder(t), &buf, []netipx.IPRange{ipRange}); err != nil {
 		t.Fatal(err)
 	}
 	dec, err := zstd.NewReader(nil)
@@ -350,7 +351,7 @@ type errWriter struct{ err error }
 
 func (w errWriter) Write([]byte) (int, error) { return 0, w.err }
 
-func TestMRSOut_convertToMrsWriteError(t *testing.T) {
+func TestMRSOut_WriteMRSError(t *testing.T) {
 	addr := netip.MustParseAddr("2001:db8::")
 	ipRange := netipx.IPRangeFrom(addr, addr)
 	wantErr := errors.New("write error")
@@ -363,14 +364,20 @@ func TestMRSOut_convertToMrsWriteError(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ranges := slices.Repeat([]netipx.IPRange{ipRange}, tt.count)
-			if err := (&mrs_out{}).convertToMrs(ranges, errWriter{wantErr}); !errors.Is(err, wantErr) {
-				t.Fatalf("convertToMrs() error = %v, want %v", err, wantErr)
+			if err := writeMRS(newTestMRSEncoder(t), errWriter{wantErr}, ranges); !errors.Is(err, wantErr) {
+				t.Fatalf("writeMRS() error = %v, want %v", err, wantErr)
 			}
 		})
 	}
 }
 
 func TestMRSOut_CompareWithOfficialMRS(t *testing.T) {
+	// Each rule is a separate range. The payload crosses a zstd block boundary.
+	multiblock := make([]string, 4096)
+	for i := range multiblock {
+		multiblock[i] = fmt.Sprintf("10.%d.%d.0/24", i/128, 2*(i%128))
+	}
+
 	tests := []struct {
 		name  string
 		cidrs []string
@@ -380,9 +387,12 @@ func TestMRSOut_CompareWithOfficialMRS(t *testing.T) {
 		{"mixed", []string{"1.1.1.1/32", "1.1.1.2/31", "172.16.0.0/12", "2400:3200::/32", "fe80::/10"}},
 		{"adjacent", []string{"1.0.0.0/24", "1.0.1.0/24", "1.0.2.0/23", "2001:db8::/33", "2001:db8:8000::/33"}},
 		{"overlapping", []string{"10.0.0.0/8", "10.1.0.0/16", "10.1.2.3/32", "2001:db8::/32", "2001:db8:1::/48"}},
+		{"multiblock", multiblock},
 		{"full", []string{"0.0.0.0/0", "::/0"}},
+		{"multiblock after small", multiblock},
 	}
 
+	encoder := newTestMRSEncoder(t)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			entry := lib.NewEntry(tt.name)
@@ -396,10 +406,9 @@ func TestMRSOut_CompareWithOfficialMRS(t *testing.T) {
 			if err != nil {
 				t.Fatalf("MarshalIPRange: %v", err)
 			}
-			m := &mrs_out{}
 			var ours bytes.Buffer
-			if err := m.convertToMrs(ipRanges, &ours); err != nil {
-				t.Fatalf("convertToMrs: %v", err)
+			if err := writeMRS(encoder, &ours, ipRanges); err != nil {
+				t.Fatalf("writeMRS: %v", err)
 			}
 
 			// Generate the official edition the same way as meta-rules-converter:
@@ -440,6 +449,15 @@ func TestMRSOut_CompareWithOfficialMRS(t *testing.T) {
 			}
 		})
 	}
+}
+
+func newTestMRSEncoder(t *testing.T) *zstd.Encoder {
+	t.Helper()
+	encoder, err := zstd.NewWriter(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoder
 }
 
 func decompressZstd(t *testing.T, data []byte) []byte {
