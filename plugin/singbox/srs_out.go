@@ -1,9 +1,12 @@
 package singbox
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"iter"
 	"log"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -125,19 +128,19 @@ func (s *srs_out) GetDescription() string {
 }
 
 func (s *srs_out) Output(container lib.Container) error {
-	for _, name := range s.filterAndSortList(container) {
-		entry, found := container.GetEntry(name)
-		if !found {
-			log.Printf("❌ entry %s not found\n", name)
-			continue
-		}
+	return lib.RunOutputSteps(s.OutputSteps(container))
+}
 
-		if err := s.generate(entry); err != nil {
-			return fmt.Errorf("❌ [type %s | action %s] %w", s.Type, s.Action, err)
-		}
-	}
-
-	return nil
+func (s *srs_out) OutputSteps(container lib.Container) iter.Seq[lib.OutputStep] {
+	return lib.OutputStepsPerList(s, container, s.filterAndSortList(container),
+		func(entry lib.Entry) ([]netip.Prefix, error) {
+			return entry.MarshalPrefix(lib.GetIgnoreIPType(s.OnlyIPType))
+		},
+		s.marshalRuleSet,
+		func(name string, data []byte) error {
+			return s.writeFile(strings.ToLower(name)+".srs", data)
+		},
+	)
 }
 
 func (s *srs_out) filterAndSortList(container lib.Container) []string {
@@ -184,28 +187,16 @@ func (s *srs_out) filterAndSortList(container lib.Container) []string {
 	return list
 }
 
-func (s *srs_out) generate(entry lib.Entry) error {
-	ruleset, err := s.marshalRuleSet(entry)
-	if err != nil {
-		return err
-	}
-
-	filename := strings.ToLower(entry.GetName()) + ".srs"
-	if err := s.writeFile(filename, ruleset); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func (s *srs_out) marshalRuleSet(entry lib.Entry) (*option.PlainRuleSet, error) {
-	entryCidr, err := entry.MarshalText(lib.GetIgnoreIPType(s.OnlyIPType))
-	if err != nil {
-		return nil, err
+func (s *srs_out) marshalRuleSet(name string, prefixes []netip.Prefix) ([]byte, error) {
+	if len(prefixes) == 0 {
+		return nil, fmt.Errorf("entry %s has no CIDR", name)
 	}
 
 	var headlessRule option.DefaultHeadlessRule
-	headlessRule.IPCIDR = entryCidr
+	headlessRule.IPCIDR = make([]string, 0, len(prefixes))
+	for _, prefix := range prefixes {
+		headlessRule.IPCIDR = append(headlessRule.IPCIDR, prefix.String())
+	}
 
 	var plainRuleSet option.PlainRuleSet
 	plainRuleSet.Rules = []option.HeadlessRule{
@@ -215,26 +206,20 @@ func (s *srs_out) marshalRuleSet(entry lib.Entry) (*option.PlainRuleSet, error) 
 		},
 	}
 
-	if len(headlessRule.IPCIDR) > 0 {
-		return &plainRuleSet, nil
+	var buf bytes.Buffer
+	if err := srs.Write(&buf, plainRuleSet, constant.RuleSetVersion1); err != nil {
+		return nil, err
 	}
 
-	return nil, fmt.Errorf("entry %s has no CIDR", entry.GetName())
+	return buf.Bytes(), nil
 }
 
-func (s *srs_out) writeFile(filename string, ruleset *option.PlainRuleSet) error {
+func (s *srs_out) writeFile(filename string, data []byte) error {
 	if err := os.MkdirAll(s.OutputDir, 0755); err != nil {
 		return err
 	}
 
-	f, err := os.Create(filepath.Join(s.OutputDir, filename))
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	err = srs.Write(f, *ruleset, constant.RuleSetVersion1)
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(s.OutputDir, filename), data, 0666); err != nil {
 		return err
 	}
 

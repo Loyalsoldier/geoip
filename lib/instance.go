@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"os"
 	"slices"
 	"strings"
@@ -110,13 +111,45 @@ func (i *instance) RunInput(container Container) error {
 }
 
 func (i *instance) RunOutput(container Container) error {
-	for _, oc := range i.output {
-		if err := oc.Output(container); err != nil {
+	for rest := i.output; len(rest) > 0; {
+		// Let the work of consecutive converters overlap if they support it
+		n := slices.IndexFunc(rest, func(oc OutputConverter) bool {
+			_, ok := oc.(StepOutputConverter)
+			return !ok
+		})
+		if n < 0 {
+			n = len(rest)
+		}
+
+		if n > 0 {
+			if err := RunOutputSteps(outputSteps(rest[:n], container)); err != nil {
+				return err
+			}
+			rest = rest[n:]
+			continue
+		}
+
+		// Other converters may do anything, so run them on their own
+		if err := rest[0].Output(container); err != nil {
 			return err
 		}
+		rest = rest[1:]
 	}
 
 	return nil
+}
+
+// outputSteps returns the steps of all converters, which must implement StepOutputConverter.
+func outputSteps(converters []OutputConverter, container Container) iter.Seq[OutputStep] {
+	return func(yield func(OutputStep) bool) {
+		for _, oc := range converters {
+			for step := range oc.(StepOutputConverter).OutputSteps(container) {
+				if !yield(step) {
+					return
+				}
+			}
+		}
+	}
 }
 
 func (i *instance) Run() error {

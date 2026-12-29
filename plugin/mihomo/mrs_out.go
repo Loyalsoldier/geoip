@@ -1,10 +1,12 @@
 package mihomo
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
+	"iter"
 	"log"
 	"os"
 	"path/filepath"
@@ -126,19 +128,29 @@ func (m *mrs_out) GetDescription() string {
 }
 
 func (m *mrs_out) Output(container lib.Container) error {
-	for _, name := range m.filterAndSortList(container) {
-		entry, found := container.GetEntry(name)
-		if !found {
-			log.Printf("❌ entry %s not found\n", name)
-			continue
-		}
+	return lib.RunOutputSteps(m.OutputSteps(container))
+}
 
-		if err := m.generate(entry); err != nil {
-			return fmt.Errorf("❌ [type %s | action %s] %w", m.Type, m.Action, err)
-		}
-	}
+func (m *mrs_out) OutputSteps(container lib.Container) iter.Seq[lib.OutputStep] {
+	return lib.OutputStepsPerList(m, container, m.filterAndSortList(container),
+		func(entry lib.Entry) ([]netipx.IPRange, error) {
+			return entry.MarshalIPRange(lib.GetIgnoreIPType(m.OnlyIPType))
+		},
+		func(name string, ipRanges []netipx.IPRange) ([]byte, error) {
+			if len(ipRanges) == 0 {
+				return nil, fmt.Errorf("entry %s has no CIDR", name)
+			}
 
-	return nil
+			var buf bytes.Buffer
+			if err := m.convertToMrs(ipRanges, &buf); err != nil {
+				return nil, err
+			}
+			return buf.Bytes(), nil
+		},
+		func(name string, data []byte) error {
+			return m.writeFile(strings.ToLower(name)+".mrs", data)
+		},
+	)
 }
 
 func (m *mrs_out) filterAndSortList(container lib.Container) []string {
@@ -185,37 +197,12 @@ func (m *mrs_out) filterAndSortList(container lib.Container) []string {
 	return list
 }
 
-func (m *mrs_out) generate(entry lib.Entry) error {
-	ipRanges, err := entry.MarshalIPRange(lib.GetIgnoreIPType(m.OnlyIPType))
-	if err != nil {
-		return err
-	}
-
-	if len(ipRanges) == 0 {
-		return fmt.Errorf("entry %s has no CIDR", entry.GetName())
-	}
-
-	filename := strings.ToLower(entry.GetName()) + ".mrs"
-	if err := m.writeFile(filename, ipRanges); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func (m *mrs_out) writeFile(filename string, ipRanges []netipx.IPRange) error {
+func (m *mrs_out) writeFile(filename string, data []byte) error {
 	if err := os.MkdirAll(m.OutputDir, 0755); err != nil {
 		return err
 	}
 
-	f, err := os.Create(filepath.Join(m.OutputDir, filename))
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	err = m.convertToMrs(ipRanges, f)
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(m.OutputDir, filename), data, 0666); err != nil {
 		return err
 	}
 
@@ -281,12 +268,14 @@ func (m *mrs_out) convertToMrs(ipRanges []netipx.IPRange, w io.Writer) (err erro
 	}
 
 	for _, ipRange := range ipRanges {
-		err = binary.Write(encoder, binary.BigEndian, ipRange.From().As16())
+		from, to := ipRange.From().As16(), ipRange.To().As16()
+
+		_, err = encoder.Write(from[:])
 		if err != nil {
 			return err
 		}
 
-		err = binary.Write(encoder, binary.BigEndian, ipRange.To().As16())
+		_, err = encoder.Write(to[:])
 		if err != nil {
 			return err
 		}
