@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/Loyalsoldier/geoip/lib"
 	"github.com/klauspost/compress/zstd"
@@ -211,14 +212,25 @@ func (m *mrs_out) writeFile(filename string, data []byte) error {
 	return nil
 }
 
+// encoderPool keeps encoders for reuse, as each one allocates several megabytes of buffers.
+var encoderPool sync.Pool
+
 func (m *mrs_out) convertToMrs(ipRanges []netipx.IPRange, w io.Writer) (err error) {
-	encoder, err := zstd.NewWriter(w)
-	if err != nil {
-		return err
+	encoder, ok := encoderPool.Get().(*zstd.Encoder)
+	if ok {
+		encoder.Reset(w)
+	} else {
+		encoder, err = zstd.NewWriter(w)
+		if err != nil {
+			return err
+		}
 	}
 	defer func() {
 		if closeErr := encoder.Close(); err == nil {
 			err = closeErr
+		}
+		if err == nil {
+			encoderPool.Put(encoder)
 		}
 	}()
 

@@ -11,7 +11,7 @@ import (
 
 // maxPendingSteps limits how many steps may wait for an earlier step to be committed,
 // and thereby the amount of encoded data kept in memory.
-const maxPendingSteps = 1024
+const maxPendingSteps = 256
 
 // OutputStep is a part of the output of a converter. It separates the expensive work, which can
 // be done at any time, from the visible effects, which must happen in order.

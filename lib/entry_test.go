@@ -3,6 +3,7 @@ package lib
 import (
 	"net"
 	"net/netip"
+	"slices"
 	"testing"
 
 	"go4.org/netipx"
@@ -758,5 +759,55 @@ func TestEntryPrefixFromIPNetAndPrefix(t *testing.T) {
 			}
 			assertStrings(t, got, []string{tt.want})
 		})
+	}
+}
+
+func TestEntryMarshalPrefixRepeatedly(t *testing.T) {
+	marshal := func(t *testing.T, e *entry) []netip.Prefix {
+		t.Helper()
+		prefixes, err := e.MarshalPrefix()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return prefixes
+	}
+	builderOf := func(cidr string) *netipx.IPSetBuilder {
+		b := new(netipx.IPSetBuilder)
+		b.AddPrefix(netip.MustParsePrefix(cidr))
+		return b
+	}
+	parse := func(cidrs ...string) []netip.Prefix {
+		var prefixes []netip.Prefix
+		for _, cidr := range cidrs {
+			prefixes = append(prefixes, netip.MustParsePrefix(cidr))
+		}
+		return prefixes
+	}
+
+	e := newTestEntry("test")
+	e.SetIPv4Builder(builderOf("1.0.0.0/24"))
+	e.SetIPv6Builder(builderOf("2400::/32"))
+	want := parse("1.0.0.0/24", "2400::/32")
+
+	got := marshal(t, e)
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	clear(got)
+	if got := marshal(t, e); !slices.Equal(got, want) {
+		t.Fatalf("got %v after the caller modified the previous result, want %v", got, want)
+	}
+
+	e.SetIPv4Builder(builderOf("2.0.0.0/24"))
+	if got, want := marshal(t, e), parse("2.0.0.0/24", "2400::/32"); !slices.Equal(got, want) {
+		t.Fatalf("got %v after replacing the IPv4 builder, want %v", got, want)
+	}
+
+	e.SetIPv6Builder(builderOf("2401::/32"))
+	if err := e.AddPrefix("3.0.0.0/24"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := marshal(t, e), parse("2.0.0.0/24", "3.0.0.0/24", "2401::/32"); !slices.Equal(got, want) {
+		t.Fatalf("got %v after changing the entry, want %v", got, want)
 	}
 }
