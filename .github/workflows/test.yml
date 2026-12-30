@@ -8,6 +8,9 @@ on:
       - ".gitignore"
       - "LICENSE*"
       - "*.md"
+defaults:
+  run:
+    shell: bash
 permissions:
   contents: read
 jobs:
@@ -21,8 +24,6 @@ jobs:
     steps:
       - name: Checkout codebase
         uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@v7
