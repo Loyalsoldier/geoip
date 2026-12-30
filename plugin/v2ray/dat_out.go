@@ -3,7 +3,10 @@ package v2ray
 import (
 	"encoding/json"
 	"fmt"
+	"iter"
 	"log"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -149,53 +152,90 @@ func (g *geoip_dat_out) GetDescription() string {
 }
 
 func (g *geoip_dat_out) Output(container lib.Container) error {
-	geoIPList := new(GeoIPList)
-	geoIPList.Entry = make([]*GeoIP, 0, container.Len())
-	updated := false
+	return lib.RunOutputSteps(g.OutputSteps(container))
+}
 
-	for _, name := range g.filterAndSortList(container) {
-		entry, found := container.GetEntry(name)
-		if !found {
-			log.Printf("❌ entry %s not found\n", name)
-			continue
+func (g *geoip_dat_out) OutputSteps(container lib.Container) iter.Seq[lib.OutputStep] {
+	names := g.filterAndSortList(container)
+	read := func(entry lib.Entry) ([]netip.Prefix, error) {
+		return entry.MarshalPrefix(lib.GetIgnoreIPType(g.OnlyIPType))
+	}
+
+	if g.OneFilePerList {
+		return lib.OutputStepsPerList(g, container, names, read,
+			func(name string, prefixes []netip.Prefix) ([]byte, error) {
+				geoIP, err := g.generateGeoIP(name, prefixes)
+				if err != nil {
+					return nil, err
+				}
+				return proto.Marshal(&GeoIPList{Entry: []*GeoIP{geoIP}})
+			},
+			func(name string, data []byte) error {
+				return g.writeFile(strings.ToLower(name)+".dat", data)
+			},
+		)
+	}
+
+	return func(yield func(lib.OutputStep) bool) {
+		type list struct {
+			name     string
+			prefixes []netip.Prefix
 		}
 
-		geoIP, err := g.generateGeoIP(entry)
-		if err != nil {
-			return fmt.Errorf("❌ [type %s | action %s] %w", g.Type, g.Action, err)
-		}
-		geoIPList.Entry = append(geoIPList.Entry, geoIP)
-		updated = true
+		// Lists after the first one that fails are never reached
+		lists := make([]list, 0, len(names))
+		var missing []string
+		var err error
+		for _, name := range names {
+			entry, found := container.GetEntry(name)
+			if !found {
+				missing = append(missing, name)
+				continue
+			}
 
-		if g.OneFilePerList {
-			geoIPBytes, err := proto.Marshal(geoIPList)
+			var prefixes []netip.Prefix
+			prefixes, err = read(entry)
 			if err != nil {
-				return fmt.Errorf("❌ [type %s | action %s] %w", g.Type, g.Action, err)
+				break
 			}
-
-			filename := strings.ToLower(entry.GetName()) + ".dat"
-			if err := g.writeFile(filename, geoIPBytes); err != nil {
-				return fmt.Errorf("❌ [type %s | action %s] %w", g.Type, g.Action, err)
-			}
-
-			geoIPList.Entry = nil
+			lists = append(lists, list{name: entry.GetName(), prefixes: prefixes})
 		}
+
+		var data []byte
+		yield(lib.OutputStep{
+			Work: func() {
+				if err != nil || len(lists) == 0 {
+					return
+				}
+
+				geoIPList := &GeoIPList{Entry: make([]*GeoIP, 0, len(lists))}
+				for _, list := range lists {
+					var geoIP *GeoIP
+					geoIP, err = g.generateGeoIP(list.name, list.prefixes)
+					if err != nil {
+						return
+					}
+					geoIPList.Entry = append(geoIPList.Entry, geoIP)
+				}
+
+				// Sort to make reproducible builds
+				g.sort(geoIPList)
+				data, err = proto.Marshal(geoIPList)
+			},
+			Commit: func() error {
+				for _, name := range missing {
+					log.Printf("❌ entry %s not found\n", name)
+				}
+				if err == nil && len(lists) > 0 {
+					err = g.writeFile(g.OutputName, data)
+				}
+				if err != nil {
+					return fmt.Errorf("❌ [type %s | action %s] %w", g.Type, g.Action, err)
+				}
+				return nil
+			},
+		})
 	}
-
-	if !g.OneFilePerList && updated {
-		// Sort to make reproducible builds
-		g.sort(geoIPList)
-
-		geoIPBytes, err := proto.Marshal(geoIPList)
-		if err != nil {
-			return fmt.Errorf("❌ [type %s | action %s] %w", g.Type, g.Action, err)
-		}
-		if err := g.writeFile(g.OutputName, geoIPBytes); err != nil {
-			return fmt.Errorf("❌ [type %s | action %s] %w", g.Type, g.Action, err)
-		}
-	}
-
-	return nil
 }
 
 func (g *geoip_dat_out) filterAndSortList(container lib.Container) []string {
@@ -242,28 +282,36 @@ func (g *geoip_dat_out) filterAndSortList(container lib.Container) []string {
 	return list
 }
 
-func (g *geoip_dat_out) generateGeoIP(entry lib.Entry) (*GeoIP, error) {
-	entryCidr, err := entry.MarshalPrefix(lib.GetIgnoreIPType(g.OnlyIPType))
-	if err != nil {
-		return nil, err
+func (g *geoip_dat_out) generateGeoIP(name string, prefixes []netip.Prefix) (*GeoIP, error) {
+	if len(prefixes) == 0 {
+		return nil, fmt.Errorf("entry %s has no CIDR", name)
 	}
 
-	v2rayCIDR := make([]*CIDR, 0, len(entryCidr))
-	for _, prefix := range entryCidr {
-		v2rayCIDR = append(v2rayCIDR, &CIDR{
-			Ip:     prefix.Addr().AsSlice(),
-			Prefix: uint32(prefix.Bits()),
-		})
+	// Allocate all messages and all addresses at once instead of one by one
+	cidrs := make([]CIDR, len(prefixes))
+	ips := make([]byte, 0, len(prefixes)*net.IPv6len)
+
+	v2rayCIDR := make([]*CIDR, 0, len(prefixes))
+	for i, prefix := range prefixes {
+		start := len(ips)
+		if addr := prefix.Addr(); addr.Is4() {
+			ip := addr.As4()
+			ips = append(ips, ip[:]...)
+		} else {
+			ip := addr.As16()
+			ips = append(ips, ip[:]...)
+		}
+
+		cidr := &cidrs[i]
+		cidr.Ip = ips[start:len(ips):len(ips)]
+		cidr.Prefix = uint32(prefix.Bits())
+		v2rayCIDR = append(v2rayCIDR, cidr)
 	}
 
-	if len(v2rayCIDR) > 0 {
-		return &GeoIP{
-			CountryCode: entry.GetName(),
-			Cidr:        v2rayCIDR,
-		}, nil
-	}
-
-	return nil, fmt.Errorf("entry %s has no CIDR", entry.GetName())
+	return &GeoIP{
+		CountryCode: name,
+		Cidr:        v2rayCIDR,
+	}, nil
 }
 
 // Sort by country code to make reproducible builds

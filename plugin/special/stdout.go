@@ -1,10 +1,10 @@
 package special
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"slices"
 	"strings"
@@ -103,6 +103,9 @@ func (s *stdout) GetDescription() string {
 }
 
 func (s *stdout) Output(container lib.Container) error {
+	w := bufio.NewWriterSize(os.Stdout, 64*1024)
+	defer w.Flush()
+
 	for _, name := range s.filterAndSortList(container) {
 		entry, found := container.GetEntry(name)
 		if !found {
@@ -115,7 +118,8 @@ func (s *stdout) Output(container lib.Container) error {
 		}
 
 		for _, cidr := range cidrList {
-			io.WriteString(os.Stdout, cidr+"\n")
+			w.WriteString(cidr)
+			w.WriteByte('\n')
 		}
 	}
 

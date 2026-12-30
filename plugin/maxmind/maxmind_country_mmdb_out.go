@@ -1,9 +1,12 @@
 package maxmind
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"iter"
 	"log"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -65,6 +68,122 @@ func (g *geolite2_country_mmdb_out) GetDescription() string {
 }
 
 func (g *geolite2_country_mmdb_out) Output(container lib.Container) error {
+	return lib.RunOutputSteps(g.OutputSteps(container))
+}
+
+func (g *geolite2_country_mmdb_out) OutputSteps(container lib.Container) iter.Seq[lib.OutputStep] {
+	return func(yield func(lib.OutputStep) bool) {
+		lists := g.readLists(container)
+
+		var source []byte
+		var db *mmdbDatabase
+		yield(lib.OutputStep{
+			Work: func() {
+				if !g.isSourceRereadable() {
+					return // Leave it to Commit, so that the source is read only once and in order
+				}
+
+				content, err := g.readSource()
+				if err != nil {
+					return // Commit reads it again and reports the error
+				}
+				source, db = content, g.build(lists, content)
+			},
+			Commit: func() error {
+				content, err := g.readSource()
+				if err != nil {
+					return fmt.Errorf("❌ [type %s | action %s] %w", g.Type, g.Action, err)
+				}
+
+				// The source file may be the output of an earlier step, which was not committed yet
+				// when Work was running.
+				if db == nil || !bytes.Equal(source, content) {
+					db = g.build(lists, content)
+				}
+
+				for _, message := range db.logs {
+					log.Print(message)
+				}
+				err = db.err
+				if err == nil && db.updated {
+					err = g.writeFile(g.OutputName, db.writer)
+				}
+				if err != nil {
+					return fmt.Errorf("❌ [type %s | action %s] %w", g.Type, g.Action, err)
+				}
+				return nil
+			},
+		})
+	}
+}
+
+// mmdbList is what a database needs to know about an entry of the container.
+type mmdbList struct {
+	name     string
+	found    bool
+	prefixes []netip.Prefix
+	err      error
+}
+
+// readLists reads the wanted lists up to the first one that fails.
+func (g *geolite2_country_mmdb_out) readLists(container lib.Container) []mmdbList {
+	names := g.filterAndSortList(container)
+	lists := make([]mmdbList, 0, len(names))
+	for _, name := range names {
+		list := mmdbList{name: name}
+		if entry, found := container.GetEntry(name); found {
+			list.name = entry.GetName()
+			list.found = true
+			list.prefixes, list.err = entry.MarshalPrefix(lib.GetIgnoreIPType(g.OnlyIPType))
+		}
+
+		lists = append(lists, list)
+		if list.err != nil {
+			break
+		}
+	}
+	return lists
+}
+
+// mmdbDatabase is a database ready to be written.
+type mmdbDatabase struct {
+	writer  *mmdbwriter.Tree
+	updated bool
+	logs    []string
+	err     error
+}
+
+// build builds the database in memory. It has no visible effects.
+func (g *geolite2_country_mmdb_out) build(lists []mmdbList, source []byte) *mmdbDatabase {
+	db := new(mmdbDatabase)
+
+	db.writer, db.err = g.newWriter()
+	if db.err != nil {
+		return db
+	}
+
+	var extraInfo map[string]any
+	extraInfo, db.err = g.parseExtraInfo(source)
+	if db.err != nil {
+		return db
+	}
+
+	for _, list := range lists {
+		if !list.found {
+			db.logs = append(db.logs, fmt.Sprintf("❌ entry %s not found\n", list.name))
+			continue
+		}
+
+		if db.err = g.insertList(db, list, extraInfo); db.err != nil {
+			return db
+		}
+		db.updated = true
+	}
+
+	return db
+}
+
+func (g *geolite2_country_mmdb_out) newWriter() (*mmdbwriter.Tree, error) {
 	dbName := ""
 	dbDesc := ""
 	dbLanguages := []string{"en"}
@@ -87,47 +206,16 @@ func (g *geolite2_country_mmdb_out) Output(container lib.Container) error {
 		recordSize = 32
 	}
 
-	writer, err := mmdbwriter.New(
+	return mmdbwriter.New(
 		mmdbwriter.Options{
 			DatabaseType:            dbName,
 			Description:             map[string]string{"en": dbDesc},
 			Languages:               dbLanguages,
 			RecordSize:              recordSize,
 			IncludeReservedNetworks: true,
+			KeyGenerator:            &entryNameKeyGenerator{},
 		},
 	)
-	if err != nil {
-		return fmt.Errorf("❌ [type %s | action %s] %w", g.Type, g.Action, err)
-	}
-
-	// Get extra info
-	extraInfo, err := g.GetExtraInfo()
-	if err != nil {
-		return fmt.Errorf("❌ [type %s | action %s] %w", g.Type, g.Action, err)
-	}
-
-	updated := false
-	for _, name := range g.filterAndSortList(container) {
-		entry, found := container.GetEntry(name)
-		if !found {
-			log.Printf("❌ entry %s not found\n", name)
-			continue
-		}
-
-		if err := g.marshalData(writer, entry, extraInfo); err != nil {
-			return fmt.Errorf("❌ [type %s | action %s] %w", g.Type, g.Action, err)
-		}
-
-		updated = true
-	}
-
-	if updated {
-		if err := g.writeFile(g.OutputName, writer); err != nil {
-			return fmt.Errorf("❌ [type %s | action %s] %w", g.Type, g.Action, err)
-		}
-	}
-
-	return nil
 }
 
 func (g *geolite2_country_mmdb_out) filterAndSortList(container lib.Container) []string {
@@ -194,10 +282,9 @@ func (g *geolite2_country_mmdb_out) filterAndSortList(container lib.Container) [
 	return list
 }
 
-func (g *geolite2_country_mmdb_out) marshalData(writer *mmdbwriter.Tree, entry lib.Entry, extraInfo map[string]any) error {
-	entryCidr, err := entry.MarshalPrefix(lib.GetIgnoreIPType(g.OnlyIPType))
-	if err != nil {
-		return err
+func (g *geolite2_country_mmdb_out) insertList(db *mmdbDatabase, list mmdbList, extraInfo map[string]any) error {
+	if list.err != nil {
+		return list.err
 	}
 
 	var record mmdbtype.DataType
@@ -207,13 +294,13 @@ func (g *geolite2_country_mmdb_out) marshalData(writer *mmdbwriter.Tree, entry l
 		case TypeGeoLite2CountryMMDBOut, TypeDBIPCountryMMDBOut:
 			record = mmdbtype.Map{
 				"country": mmdbtype.Map{
-					"iso_code": mmdbtype.String(entry.GetName()),
+					"iso_code": mmdbtype.String(list.name),
 				},
 			}
 
 		case TypeIPInfoCountryMMDBOut:
 			record = mmdbtype.Map{
-				"country_code": mmdbtype.String(entry.GetName()),
+				"country_code": mmdbtype.String(list.name),
 			}
 
 		default:
@@ -223,13 +310,13 @@ func (g *geolite2_country_mmdb_out) marshalData(writer *mmdbwriter.Tree, entry l
 	default: // Get extra info
 		switch g.Type {
 		case TypeGeoLite2CountryMMDBOut:
-			info, found := extraInfo[entry.GetName()].(geoip2.Country)
+			info, found := extraInfo[list.name].(geoip2.Country)
 			if !found {
-				log.Printf("⚠️ [type %s | action %s] not found extra info for list %s\n", g.Type, g.Action, entry.GetName())
+				db.logs = append(db.logs, fmt.Sprintf("⚠️ [type %s | action %s] not found extra info for list %s\n", g.Type, g.Action, list.name))
 
 				record = mmdbtype.Map{
 					"country": mmdbtype.Map{
-						"iso_code": mmdbtype.String(entry.GetName()),
+						"iso_code": mmdbtype.String(list.name),
 					},
 				}
 			} else if info.Continent.Code != "" {
@@ -259,7 +346,7 @@ func (g *geolite2_country_mmdb_out) marshalData(writer *mmdbwriter.Tree, entry l
 							"ru":    mmdbtype.String(info.Country.Names.Russian),
 							"zh-CN": mmdbtype.String(info.Country.Names.SimplifiedChinese),
 						},
-						"iso_code":             mmdbtype.String(entry.GetName()),
+						"iso_code":             mmdbtype.String(list.name),
 						"geoname_id":           mmdbtype.Uint32(info.Country.GeoNameID),
 						"is_in_european_union": mmdbtype.Bool(info.Country.IsInEuropeanUnion),
 					},
@@ -277,7 +364,7 @@ func (g *geolite2_country_mmdb_out) marshalData(writer *mmdbwriter.Tree, entry l
 							"ru":    mmdbtype.String(info.Country.Names.Russian),
 							"zh-CN": mmdbtype.String(info.Country.Names.SimplifiedChinese),
 						},
-						"iso_code":             mmdbtype.String(entry.GetName()),
+						"iso_code":             mmdbtype.String(list.name),
 						"geoname_id":           mmdbtype.Uint32(info.Country.GeoNameID),
 						"is_in_european_union": mmdbtype.Bool(info.Country.IsInEuropeanUnion),
 					},
@@ -285,13 +372,13 @@ func (g *geolite2_country_mmdb_out) marshalData(writer *mmdbwriter.Tree, entry l
 			}
 
 		case TypeDBIPCountryMMDBOut:
-			info, found := extraInfo[entry.GetName()].(dbipCountry)
+			info, found := extraInfo[list.name].(dbipCountry)
 			if !found {
-				log.Printf("⚠️ [type %s | action %s] not found extra info for list %s\n", g.Type, g.Action, entry.GetName())
+				db.logs = append(db.logs, fmt.Sprintf("⚠️ [type %s | action %s] not found extra info for list %s\n", g.Type, g.Action, list.name))
 
 				record = mmdbtype.Map{
 					"country": mmdbtype.Map{
-						"iso_code": mmdbtype.String(entry.GetName()),
+						"iso_code": mmdbtype.String(list.name),
 					},
 				}
 			} else if info.Continent.Code != "" {
@@ -325,7 +412,7 @@ func (g *geolite2_country_mmdb_out) marshalData(writer *mmdbwriter.Tree, entry l
 							"ru":    mmdbtype.String(info.Country.Names.Russian),
 							"zh-CN": mmdbtype.String(info.Country.Names.SimplifiedChinese),
 						},
-						"iso_code":             mmdbtype.String(entry.GetName()),
+						"iso_code":             mmdbtype.String(list.name),
 						"geoname_id":           mmdbtype.Uint32(info.Country.GeoNameID),
 						"is_in_european_union": mmdbtype.Bool(info.Country.IsInEuropeanUnion),
 					},
@@ -345,7 +432,7 @@ func (g *geolite2_country_mmdb_out) marshalData(writer *mmdbwriter.Tree, entry l
 							"ru":    mmdbtype.String(info.Country.Names.Russian),
 							"zh-CN": mmdbtype.String(info.Country.Names.SimplifiedChinese),
 						},
-						"iso_code":             mmdbtype.String(entry.GetName()),
+						"iso_code":             mmdbtype.String(list.name),
 						"geoname_id":           mmdbtype.Uint32(info.Country.GeoNameID),
 						"is_in_european_union": mmdbtype.Bool(info.Country.IsInEuropeanUnion),
 					},
@@ -353,12 +440,12 @@ func (g *geolite2_country_mmdb_out) marshalData(writer *mmdbwriter.Tree, entry l
 			}
 
 		case TypeIPInfoCountryMMDBOut:
-			info, found := extraInfo[entry.GetName()].(ipInfoLite)
+			info, found := extraInfo[list.name].(ipInfoLite)
 			if !found {
-				log.Printf("⚠️ [type %s | action %s] not found extra info for list %s\n", g.Type, g.Action, entry.GetName())
+				db.logs = append(db.logs, fmt.Sprintf("⚠️ [type %s | action %s] not found extra info for list %s\n", g.Type, g.Action, list.name))
 
 				record = mmdbtype.Map{
-					"country_code": mmdbtype.String(entry.GetName()),
+					"country_code": mmdbtype.String(list.name),
 				}
 			} else {
 				record = mmdbtype.Map{
@@ -368,7 +455,7 @@ func (g *geolite2_country_mmdb_out) marshalData(writer *mmdbwriter.Tree, entry l
 					"continent":      mmdbtype.String(info.Continent),
 					"continent_code": mmdbtype.String(info.ContinentCode),
 					"country":        mmdbtype.String(info.Country),
-					"country_code":   mmdbtype.String(entry.GetName()),
+					"country_code":   mmdbtype.String(list.name),
 				}
 			}
 
@@ -377,8 +464,8 @@ func (g *geolite2_country_mmdb_out) marshalData(writer *mmdbwriter.Tree, entry l
 		}
 	}
 
-	for _, prefix := range entryCidr {
-		if err := writer.Insert(netipx.PrefixIPNet(prefix), record); err != nil {
+	for _, prefix := range list.prefixes {
+		if err := db.writer.Insert(netipx.PrefixIPNet(prefix), record); err != nil {
 			return err
 		}
 	}

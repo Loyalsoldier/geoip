@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"reflect"
 	"strings"
+	"sync/atomic"
 
 	"go4.org/netipx"
 )
@@ -35,6 +36,32 @@ type entry struct {
 	ipv6Builder *netipx.IPSetBuilder
 	ipv4Set     *netipx.IPSet
 	ipv6Set     *netipx.IPSet
+
+	ipv4Prefixes prefixCache
+	ipv6Prefixes prefixCache
+}
+
+// prefixCache remembers the prefixes of the last IP set it was asked for, because the same set
+// is usually marshaled once per output. An IP set is immutable, so the prefixes stay valid for
+// as long as the set is the same. It is safe for concurrent use.
+type prefixCache struct {
+	cached atomic.Pointer[setPrefixes]
+}
+
+type setPrefixes struct {
+	set      *netipx.IPSet
+	prefixes []netip.Prefix
+}
+
+// get returns the prefixes of set. The returned slice is shared and must not be modified.
+func (c *prefixCache) get(set *netipx.IPSet) []netip.Prefix {
+	if cached := c.cached.Load(); cached != nil && cached.set == set {
+		return cached.prefixes
+	}
+
+	prefixes := set.Prefixes()
+	c.cached.Store(&setPrefixes{set: set, prefixes: prefixes})
+	return prefixes
 }
 
 func NewEntry(name string) Entry {
@@ -546,10 +573,10 @@ func (e *entry) MarshalPrefix(opts ...IgnoreIPOption) ([]netip.Prefix, error) {
 
 	var ipv4Prefixes, ipv6Prefixes []netip.Prefix
 	if !disableIPv4 && e.hasIPv4Set() {
-		ipv4Prefixes = e.ipv4Set.Prefixes()
+		ipv4Prefixes = e.ipv4Prefixes.get(e.ipv4Set)
 	}
 	if !disableIPv6 && e.hasIPv6Set() {
-		ipv6Prefixes = e.ipv6Set.Prefixes()
+		ipv6Prefixes = e.ipv6Prefixes.get(e.ipv6Set)
 	}
 
 	prefixes := make([]netip.Prefix, 0, len(ipv4Prefixes)+len(ipv6Prefixes))

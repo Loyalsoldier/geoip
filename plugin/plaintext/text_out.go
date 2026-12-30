@@ -2,8 +2,8 @@ package plaintext
 
 import (
 	"encoding/json"
-	"fmt"
-	"log"
+	"iter"
+	"net/netip"
 	"slices"
 	"strings"
 
@@ -45,25 +45,21 @@ func (t *text_out) GetDescription() string {
 }
 
 func (t *text_out) Output(container lib.Container) error {
-	for _, name := range t.filterAndSortList(container) {
-		entry, found := container.GetEntry(name)
-		if !found {
-			log.Printf("❌ entry %s not found\n", name)
-			continue
-		}
+	return lib.RunOutputSteps(t.OutputSteps(container))
+}
 
-		data, err := t.marshalBytes(entry)
-		if err != nil {
-			return fmt.Errorf("❌ [type %s | action %s] %w", t.Type, t.Action, err)
-		}
-
-		filename := strings.ToLower(entry.GetName()) + t.OutputExt
-		if err := t.writeFile(filename, data); err != nil {
-			return fmt.Errorf("❌ [type %s | action %s] %w", t.Type, t.Action, err)
-		}
-	}
-
-	return nil
+func (t *text_out) OutputSteps(container lib.Container) iter.Seq[lib.OutputStep] {
+	return lib.OutputStepsPerList(t, container, t.filterAndSortList(container),
+		func(entry lib.Entry) ([]netip.Prefix, error) {
+			return entry.MarshalPrefix(lib.GetIgnoreIPType(t.OnlyIPType))
+		},
+		func(_ string, prefixes []netip.Prefix) ([]byte, error) {
+			return t.marshalPrefixes(prefixes)
+		},
+		func(name string, data []byte) error {
+			return t.writeFile(strings.ToLower(name)+t.OutputExt, data)
+		},
+	)
 }
 
 func (t *text_out) filterAndSortList(container lib.Container) []string {

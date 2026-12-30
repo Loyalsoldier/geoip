@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Loyalsoldier/geoip/lib"
+	"github.com/maxmind/mmdbwriter/mmdbtype"
 	"github.com/oschwald/geoip2-golang/v2"
 	"github.com/oschwald/maxminddb-golang/v2"
 )
@@ -227,21 +228,64 @@ func WithSourceMMDBURI(uri string) lib.OutputOption {
 	}
 }
 
-func (g *geolite2_country_mmdb_out) GetExtraInfo() (map[string]any, error) {
-	if strings.TrimSpace(g.SourceMMDBURI) == "" {
-		return nil, nil
+// entryNameKeyGenerator generates keys for the records built by marshalData.
+//
+// Every record contains the name of its entry, and an entry has exactly one record per database,
+// so the name identifies the record. This is much cheaper than the default key generator, which
+// serializes and hashes the whole record for every single node inserted into the tree.
+type entryNameKeyGenerator struct {
+	key []byte
+}
+
+func (e *entryNameKeyGenerator) Key(record mmdbtype.DataType) ([]byte, error) {
+	if record, ok := record.(mmdbtype.Map); ok {
+		name, ok := record["country_code"].(mmdbtype.String)
+		if !ok {
+			if country, isMap := record["country"].(mmdbtype.Map); isMap {
+				name, ok = country["iso_code"].(mmdbtype.String)
+			}
+		}
+		if ok {
+			e.key = append(e.key[:0], name...)
+			return e.key, nil
+		}
 	}
 
-	var content []byte
-	var err error
-	switch {
-	case strings.HasPrefix(strings.ToLower(g.SourceMMDBURI), "http://"), strings.HasPrefix(strings.ToLower(g.SourceMMDBURI), "https://"):
-		content, err = lib.GetRemoteURLContent(g.SourceMMDBURI)
-	default:
-		content, err = os.ReadFile(g.SourceMMDBURI)
+	return nil, fmt.Errorf("record has no entry name: %v", record)
+}
+
+func (g *geolite2_country_mmdb_out) isSourceRemote() bool {
+	uri := strings.ToLower(g.SourceMMDBURI)
+	return strings.HasPrefix(uri, "http://") || strings.HasPrefix(uri, "https://")
+}
+
+// isSourceRereadable reports whether reading the source more than once is cheap and harmless,
+// which is not the case for remote files and for special files such as pipes.
+func (g *geolite2_country_mmdb_out) isSourceRereadable() bool {
+	if strings.TrimSpace(g.SourceMMDBURI) == "" {
+		return true
 	}
-	if err != nil {
-		return nil, err
+	if g.isSourceRemote() {
+		return false
+	}
+	info, err := os.Stat(g.SourceMMDBURI)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func (g *geolite2_country_mmdb_out) readSource() ([]byte, error) {
+	switch {
+	case strings.TrimSpace(g.SourceMMDBURI) == "":
+		return nil, nil
+	case g.isSourceRemote():
+		return lib.GetRemoteURLContent(g.SourceMMDBURI)
+	default:
+		return os.ReadFile(g.SourceMMDBURI)
+	}
+}
+
+func (g *geolite2_country_mmdb_out) parseExtraInfo(content []byte) (map[string]any, error) {
+	if strings.TrimSpace(g.SourceMMDBURI) == "" {
+		return nil, nil
 	}
 
 	db, err := maxminddb.OpenBytes(content)
@@ -255,8 +299,20 @@ func (g *geolite2_country_mmdb_out) GetExtraInfo() (map[string]any, error) {
 		return nil, err
 	}
 
+	// Many networks share the same data record, and only the first record of each country is kept,
+	// so decode each distinct record only once.
+	// Reference: https://pkg.go.dev/github.com/oschwald/maxminddb-golang/v2#Result.Offset
+	decoded := make(map[uintptr]struct{})
+
 	infoList := make(map[string]any)
 	for network := range db.Networks() {
+		if network.Found() {
+			if _, found := decoded[network.Offset()]; found {
+				continue
+			}
+			decoded[network.Offset()] = struct{}{}
+		}
+
 		switch g.Type {
 		case TypeGeoLite2CountryMMDBOut:
 			var record geoip2.Country
