@@ -16,6 +16,9 @@ on:
       - ".gitignore"
       - "LICENSE*"
       - "*.md"
+defaults:
+  run:
+    shell: bash
 permissions:
   contents: write
 jobs:
@@ -25,8 +28,6 @@ jobs:
     steps:
       - name: Checkout codebase
         uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -43,16 +44,15 @@ jobs:
           else
             echo "DOWNLOAD_FROM_GITHUB=false" >> $GITHUB_ENV
           fi
-        shell: bash
 
       - name: Download GeoLite2 databases from GitHub
         if: env.DOWNLOAD_FROM_GITHUB == 'true'
         run: |
           mkdir -p output
-          curl -L --retry 3 --fail-with-body "https://raw.githubusercontent.com/Loyalsoldier/geoip/refs/heads/release/GeoLite2-ASN.tar.gz" -o ./output/GeoLite2-ASN.tar.gz
-          curl -L --retry 3 --fail-with-body "https://raw.githubusercontent.com/Loyalsoldier/geoip/refs/heads/release/GeoLite2-ASN-CSV.zip" -o ./output/GeoLite2-ASN-CSV.zip
-          curl -L --retry 3 --fail-with-body "https://raw.githubusercontent.com/Loyalsoldier/geoip/refs/heads/release/GeoLite2-Country.tar.gz" -o ./output/GeoLite2-Country.tar.gz
-          curl -L --retry 3 --fail-with-body "https://raw.githubusercontent.com/Loyalsoldier/geoip/refs/heads/release/GeoLite2-Country-CSV.zip" -o ./output/GeoLite2-Country-CSV.zip
+          curl -L --retry 3 --fail "https://raw.githubusercontent.com/Loyalsoldier/geoip/refs/heads/release/GeoLite2-ASN.tar.gz"      -o ./output/GeoLite2-ASN.tar.gz
+          curl -L --retry 3 --fail "https://raw.githubusercontent.com/Loyalsoldier/geoip/refs/heads/release/GeoLite2-ASN-CSV.zip"     -o ./output/GeoLite2-ASN-CSV.zip
+          curl -L --retry 3 --fail "https://raw.githubusercontent.com/Loyalsoldier/geoip/refs/heads/release/GeoLite2-Country.tar.gz"  -o ./output/GeoLite2-Country.tar.gz
+          curl -L --retry 3 --fail "https://raw.githubusercontent.com/Loyalsoldier/geoip/refs/heads/release/GeoLite2-Country-CSV.zip" -o ./output/GeoLite2-Country-CSV.zip
 
       - name: Download GeoLite2 databases from MaxMind
         if: env.DOWNLOAD_FROM_GITHUB != 'true'
@@ -60,10 +60,10 @@ jobs:
           LICENSE_KEY: ${{ secrets.MAXMIND_GEOLITE2_LICENSE }}
         run: |
           mkdir -p output
-          curl -L --retry 3 --fail-with-body "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-ASN&license_key=${LICENSE_KEY}&suffix=tar.gz" -o ./output/GeoLite2-ASN.tar.gz
-          curl -L --retry 3 --fail-with-body "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-ASN-CSV&license_key=${LICENSE_KEY}&suffix=zip" -o ./output/GeoLite2-ASN-CSV.zip
-          curl -L --retry 3 --fail-with-body "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-Country&license_key=${LICENSE_KEY}&suffix=tar.gz" -o ./output/GeoLite2-Country.tar.gz
-          curl -L --retry 3 --fail-with-body "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-Country-CSV&license_key=${LICENSE_KEY}&suffix=zip" -o ./output/GeoLite2-Country-CSV.zip
+          curl -L --retry 3 --fail "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-ASN&license_key=${LICENSE_KEY}&suffix=tar.gz"      -o ./output/GeoLite2-ASN.tar.gz
+          curl -L --retry 3 --fail "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-ASN-CSV&license_key=${LICENSE_KEY}&suffix=zip"     -o ./output/GeoLite2-ASN-CSV.zip
+          curl -L --retry 3 --fail "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-Country&license_key=${LICENSE_KEY}&suffix=tar.gz"  -o ./output/GeoLite2-Country.tar.gz
+          curl -L --retry 3 --fail "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-Country-CSV&license_key=${LICENSE_KEY}&suffix=zip" -o ./output/GeoLite2-Country-CSV.zip
 
       - name: Prepare GeoLite2 databases
         run: |
