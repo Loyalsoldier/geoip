@@ -2,6 +2,7 @@ package maxmind
 
 import (
 	"errors"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -543,5 +544,60 @@ func assertExtraInfo(t *testing.T, got, want map[string]any) {
 		if !reflect.DeepEqual(gotInfo, wantInfo) {
 			t.Errorf("extra info of %s mismatch:\n got: %#v\nwant: %#v", name, gotInfo, wantInfo)
 		}
+	}
+}
+
+// The extra info of the last source MMDB file is kept to be used again.
+// It must not be taken for the one of another file, or of another output format,
+// and must not be affected by what the caller does to the returned one.
+func TestMMDBOutGetExtraInfoAgain(t *testing.T) {
+	geoip2DB := buildMMDB(t, "GeoLite2-Country", sourceGeoIP2Records...)
+	otherDB := buildMMDB(t, "GeoLite2-Country", mmdbRecord{"1.0.0.0/24", mmdbCountry("zz")})
+	path := writeTempFile(t, "source.mmdb", geoip2DB)
+
+	extraInfo := func(typ string) map[string]any {
+		t.Helper()
+		g := &geolite2_country_mmdb_out{Type: typ, SourceMMDBURI: path}
+		got, err := g.GetExtraInfo()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	for range 2 {
+		got := extraInfo(TypeGeoLite2CountryMMDBOut)
+		assertExtraInfo(t, got, wantMaxmindExtraInfo)
+
+		// The returned extra info belongs to the caller.
+		delete(got, "CN")
+		got["US"] = "modified"
+		got["ZZ"] = "added"
+	}
+
+	// The same file for another output format.
+	assertExtraInfo(t, extraInfo(TypeDBIPCountryMMDBOut), wantDBIPExtraInfo)
+	assertExtraInfo(t, extraInfo(TypeGeoLite2CountryMMDBOut), wantMaxmindExtraInfo)
+
+	// Another file at the same path.
+	if err := os.WriteFile(path, otherDB, 0644); err != nil {
+		t.Fatal(err)
+	}
+	got := extraInfo(TypeGeoLite2CountryMMDBOut)
+	if len(got) != 1 || got["ZZ"] == nil {
+		t.Fatalf("extra info = %v, want the one of ZZ only", got)
+	}
+	if err := os.WriteFile(path, geoip2DB, 0644); err != nil {
+		t.Fatal(err)
+	}
+	assertExtraInfo(t, extraInfo(TypeGeoLite2CountryMMDBOut), wantMaxmindExtraInfo)
+
+	// A file that is no longer valid fails, even though the path is the same.
+	if err := os.WriteFile(path, corruptMMDB(t, geoip2DB), 0644); err != nil {
+		t.Fatal(err)
+	}
+	g := &geolite2_country_mmdb_out{Type: TypeGeoLite2CountryMMDBOut, SourceMMDBURI: path}
+	if _, err := g.GetExtraInfo(); err == nil {
+		t.Fatal("expected an error for the corrupted file")
 	}
 }

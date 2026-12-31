@@ -248,12 +248,36 @@ func (g *geoip_dat_out) generateGeoIP(entry lib.Entry) (*GeoIP, error) {
 		return nil, err
 	}
 
-	v2rayCIDR := make([]*CIDR, 0, len(entryCidr))
+	// All the CIDRs and all the IP bytes of them are allocated at once,
+	// rather than twice for every single CIDR.
+	ipSize := 0
 	for _, prefix := range entryCidr {
-		v2rayCIDR = append(v2rayCIDR, &CIDR{
-			Ip:     prefix.Addr().AsSlice(),
-			Prefix: uint32(prefix.Bits()),
-		})
+		ipSize += prefix.Addr().BitLen() / 8
+	}
+	ips := make([]byte, 0, ipSize)
+	cidrs := make([]CIDR, len(entryCidr))
+
+	v2rayCIDR := make([]*CIDR, 0, len(entryCidr))
+	for i, prefix := range entryCidr {
+		cidr := &cidrs[i]
+		cidr.Prefix = uint32(prefix.Bits())
+
+		// The same bytes as the ones returned by prefix.Addr().AsSlice().
+		addr := prefix.Addr()
+		start := len(ips)
+		switch {
+		case addr.Is4():
+			ip := addr.As4()
+			ips = append(ips, ip[:]...)
+		case addr.Is6():
+			ip := addr.As16()
+			ips = append(ips, ip[:]...)
+		}
+		if end := len(ips); end > start {
+			cidr.Ip = ips[start:end:end]
+		}
+
+		v2rayCIDR = append(v2rayCIDR, cidr)
 	}
 
 	if len(v2rayCIDR) > 0 {

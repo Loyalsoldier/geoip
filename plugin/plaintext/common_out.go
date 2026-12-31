@@ -160,6 +160,7 @@ func (t *text_out) marshalBytes(entry lib.Entry) ([]byte, error) {
 	}
 
 	var buf bytes.Buffer
+	buf.Grow(t.estimateSize(entryCidr))
 	switch t.Type {
 	case TypeTextOut:
 		err = t.marshalBytesForTextOut(&buf, entryCidr)
@@ -177,6 +178,20 @@ func (t *text_out) marshalBytes(entry lib.Entry) ([]byte, error) {
 	}
 
 	return buf.Bytes(), nil
+}
+
+// estimateSize returns the number of bytes that is enough to hold
+// the marshalled entryCidr, so that the buffer is allocated only once.
+func (t *text_out) estimateSize(entryCidr []string) int {
+	// The longest text added to a line, besides the CIDR itself and the newline.
+	extra := len(t.AddPrefixInLine) + len(t.AddSuffixInLine) + len("  - IP-CIDR6,")
+
+	size := len("payload:\n")
+	for _, cidr := range entryCidr {
+		size += len(cidr) + extra + 1
+	}
+
+	return size
 }
 
 func (t *text_out) marshalBytesForTextOut(buf *bytes.Buffer, entryCidr []string) error {

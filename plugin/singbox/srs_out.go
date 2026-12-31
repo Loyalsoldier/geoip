@@ -1,13 +1,17 @@
 package singbox
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/Loyalsoldier/geoip/lib"
 	"github.com/sagernet/sing-box/common/srs"
@@ -125,15 +129,55 @@ func (s *srs_out) GetDescription() string {
 }
 
 func (s *srs_out) Output(container lib.Container) error {
-	for _, name := range s.filterAndSortList(container) {
+	names := s.filterAndSortList(container)
+
+	// Compressing the rule sets takes almost all the time of generating SRS files,
+	// so the rule sets are encoded concurrently in memory, while the entries are
+	// still handled one by one in the order of the list.
+	//
+	// Everything that can be observed stays the same as generating the files
+	// one after another: the entries are marshalled, the files are written and
+	// the logs are printed in the order of the list, and nothing is written
+	// or printed for the entries that come after a failed one.
+	encoder := newSRSEncoder(len(names))
+	defer encoder.stop()
+
+	steps := make([]srsStep, 0, len(names))
+	for _, name := range names {
 		entry, found := container.GetEntry(name)
 		if !found {
-			log.Printf("❌ entry %s not found\n", name)
+			steps = append(steps, srsStep{missing: name})
 			continue
 		}
 
-		if err := s.generate(entry); err != nil {
-			return fmt.Errorf("❌ [type %s | action %s] %w", s.Type, s.Action, err)
+		ruleset, err := s.marshalRuleSet(entry)
+		if err != nil {
+			steps = append(steps, srsStep{err: err})
+			break
+		}
+
+		file := &srsFile{
+			name:    strings.ToLower(entry.GetName()) + ".srs",
+			ruleset: ruleset,
+			encoded: make(chan struct{}),
+		}
+		encoder.encode(file)
+		steps = append(steps, srsStep{file: file})
+	}
+	encoder.close()
+
+	for _, step := range steps {
+		switch {
+		case step.file != nil:
+			if err := s.writeFile(step.file); err != nil {
+				return fmt.Errorf("❌ [type %s | action %s] %w", s.Type, s.Action, err)
+			}
+
+		case step.err != nil:
+			return fmt.Errorf("❌ [type %s | action %s] %w", s.Type, s.Action, step.err)
+
+		default:
+			log.Printf("❌ entry %s not found\n", step.missing)
 		}
 	}
 
@@ -184,20 +228,6 @@ func (s *srs_out) filterAndSortList(container lib.Container) []string {
 	return list
 }
 
-func (s *srs_out) generate(entry lib.Entry) error {
-	ruleset, err := s.marshalRuleSet(entry)
-	if err != nil {
-		return err
-	}
-
-	filename := strings.ToLower(entry.GetName()) + ".srs"
-	if err := s.writeFile(filename, ruleset); err != nil {
-		return err
-	}
-
-	return nil
-}
-
 func (s *srs_out) marshalRuleSet(entry lib.Entry) (*option.PlainRuleSet, error) {
 	entryCidr, err := entry.MarshalText(lib.GetIgnoreIPType(s.OnlyIPType))
 	if err != nil {
@@ -222,23 +252,96 @@ func (s *srs_out) marshalRuleSet(entry lib.Entry) (*option.PlainRuleSet, error) 
 	return nil, fmt.Errorf("entry %s has no CIDR", entry.GetName())
 }
 
-func (s *srs_out) writeFile(filename string, ruleset *option.PlainRuleSet) error {
+func (s *srs_out) writeFile(file *srsFile) error {
 	if err := os.MkdirAll(s.OutputDir, 0755); err != nil {
 		return err
 	}
 
-	f, err := os.Create(filepath.Join(s.OutputDir, filename))
+	f, err := os.Create(filepath.Join(s.OutputDir, file.name))
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 
-	err = srs.Write(f, *ruleset, constant.RuleSetVersion1)
-	if err != nil {
+	// Wait for the rule set to be encoded. Whatever has been encoded is written
+	// to the file, even if the rule set fails to be encoded halfway.
+	<-file.encoded
+	if _, err := f.Write(file.data.Bytes()); err != nil {
 		return err
 	}
+	if file.err != nil {
+		return file.err
+	}
 
-	log.Printf("✅ [%s] %s --> %s", s.Type, filename, s.OutputDir)
+	log.Printf("✅ [%s] %s --> %s", s.Type, file.name, s.OutputDir)
 
 	return nil
+}
+
+// srsStep is what to do for a name of the list:
+// writing a file, returning an error, or reporting a missing entry.
+type srsStep struct {
+	file    *srsFile
+	err     error
+	missing string
+}
+
+// srsFile is a SRS file to generate.
+type srsFile struct {
+	name    string
+	ruleset *option.PlainRuleSet
+
+	// encoded is closed once the rule set is encoded,
+	// which makes data and err ready to be read.
+	encoded chan struct{}
+	data    bytes.Buffer
+	err     error
+}
+
+// srsEncoder encodes the rule sets of SRS files concurrently.
+type srsEncoder struct {
+	files   chan *srsFile
+	closed  sync.Once
+	stopped atomic.Bool
+	workers sync.WaitGroup
+}
+
+// newSRSEncoder creates an encoder for at most size files.
+func newSRSEncoder(size int) *srsEncoder {
+	e := &srsEncoder{
+		files: make(chan *srsFile, size),
+	}
+
+	for range min(size, runtime.GOMAXPROCS(0)) {
+		e.workers.Go(func() {
+			for file := range e.files {
+				if !e.stopped.Load() {
+					file.err = srs.Write(&file.data, *file.ruleset, constant.RuleSetVersion1)
+				}
+				close(file.encoded)
+			}
+		})
+	}
+
+	return e
+}
+
+// encode encodes the rule set of file in the background.
+func (e *srsEncoder) encode(file *srsFile) {
+	e.files <- file
+}
+
+// close tells the encoder that there are no more files to encode.
+func (e *srsEncoder) close() {
+	e.closed.Do(func() {
+		close(e.files)
+	})
+}
+
+// stop gives up the files that are not being encoded yet,
+// and waits for the ones being encoded to be done.
+func (e *srsEncoder) stop() {
+	e.stopped.Store(true)
+	e.close()
+	e.workers.Wait()
 }

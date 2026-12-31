@@ -360,22 +360,26 @@ func (m *mrs_in) parseMRS(data []byte, entry lib.Entry) error {
 		return fmt.Errorf("invalid MRS rule length")
 	}
 
+	// The addresses are read as they are, as an address is just 16 bytes.
+	// The prefixes of all the ranges are put in one and the same slice in turn.
+	var prefixes []netip.Prefix
 	for i := int64(0); i < ruleLength; i++ {
 		var a16 [16]byte
-		err = binary.Read(reader, binary.BigEndian, &a16)
+		_, err = io.ReadFull(reader, a16[:])
 		if err != nil {
 			return err
 		}
 		from := netip.AddrFrom16(a16).Unmap()
 
-		err = binary.Read(reader, binary.BigEndian, &a16)
+		_, err = io.ReadFull(reader, a16[:])
 		if err != nil {
 			return err
 		}
 		to := netip.AddrFrom16(a16).Unmap()
 
 		iprange := netipx.IPRangeFrom(from, to)
-		for _, prefix := range iprange.Prefixes() {
+		prefixes = iprange.AppendPrefixes(prefixes[:0])
+		for _, prefix := range prefixes {
 			if err := entry.AddPrefix(prefix); err != nil {
 				return err
 			}

@@ -3,7 +3,9 @@ package maxmind
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,7 +15,6 @@ import (
 	"github.com/maxmind/mmdbwriter"
 	"github.com/maxmind/mmdbwriter/mmdbtype"
 	"github.com/oschwald/geoip2-golang/v2"
-	"go4.org/netipx"
 )
 
 const (
@@ -87,13 +88,14 @@ func (g *geolite2_country_mmdb_out) Output(container lib.Container) error {
 		recordSize = 32
 	}
 
-	writer, err := mmdbwriter.New(
+	writer, err := newMMDBBuilder(
 		mmdbwriter.Options{
 			DatabaseType:            dbName,
 			Description:             map[string]string{"en": dbDesc},
 			Languages:               dbLanguages,
 			RecordSize:              recordSize,
 			IncludeReservedNetworks: true,
+			KeyGenerator:            newRecordKeyGenerator(),
 		},
 	)
 	if err != nil {
@@ -114,7 +116,12 @@ func (g *geolite2_country_mmdb_out) Output(container lib.Container) error {
 			continue
 		}
 
-		if err := g.marshalData(writer, entry, extraInfo); err != nil {
+		entryCidr, record, err := g.marshalRecord(entry, extraInfo)
+		if err != nil {
+			return fmt.Errorf("❌ [type %s | action %s] %w", g.Type, g.Action, err)
+		}
+
+		if err := writer.insert(entryCidr, record); err != nil {
 			return fmt.Errorf("❌ [type %s | action %s] %w", g.Type, g.Action, err)
 		}
 
@@ -195,9 +202,19 @@ func (g *geolite2_country_mmdb_out) filterAndSortList(container lib.Container) [
 }
 
 func (g *geolite2_country_mmdb_out) marshalData(writer *mmdbwriter.Tree, entry lib.Entry, extraInfo map[string]any) error {
-	entryCidr, err := entry.MarshalPrefix(lib.GetIgnoreIPType(g.OnlyIPType))
+	entryCidr, record, err := g.marshalRecord(entry, extraInfo)
 	if err != nil {
 		return err
+	}
+
+	return insertMMDBPrefixes(writer, entryCidr, record)
+}
+
+// marshalRecord returns the networks of entry, and the record of them.
+func (g *geolite2_country_mmdb_out) marshalRecord(entry lib.Entry, extraInfo map[string]any) ([]netip.Prefix, mmdbtype.DataType, error) {
+	entryCidr, err := entry.MarshalPrefix(lib.GetIgnoreIPType(g.OnlyIPType))
+	if err != nil {
+		return nil, nil, err
 	}
 
 	var record mmdbtype.DataType
@@ -217,7 +234,7 @@ func (g *geolite2_country_mmdb_out) marshalData(writer *mmdbwriter.Tree, entry l
 			}
 
 		default:
-			return lib.ErrNotSupportedFormat
+			return nil, nil, lib.ErrNotSupportedFormat
 		}
 
 	default: // Get extra info
@@ -373,20 +390,14 @@ func (g *geolite2_country_mmdb_out) marshalData(writer *mmdbwriter.Tree, entry l
 			}
 
 		default:
-			return lib.ErrNotSupportedFormat
+			return nil, nil, lib.ErrNotSupportedFormat
 		}
 	}
 
-	for _, prefix := range entryCidr {
-		if err := writer.Insert(netipx.PrefixIPNet(prefix), record); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return entryCidr, record, nil
 }
 
-func (g *geolite2_country_mmdb_out) writeFile(filename string, writer *mmdbwriter.Tree) error {
+func (g *geolite2_country_mmdb_out) writeFile(filename string, writer io.WriterTo) error {
 	if err := os.MkdirAll(g.OutputDir, 0755); err != nil {
 		return err
 	}
