@@ -329,3 +329,41 @@ func TestMMDBInGenerateEntriesFinalizedEntry(t *testing.T) {
 	}
 	assertEntries(t, entries, map[string][]string{"CN": {"192.0.2.0/24"}})
 }
+
+func TestMMDBSharedRecords(t *testing.T) {
+	in := geolite2_country_mmdb_in{Type: TypeIPInfoCountryMMDBIn, Action: lib.ActionAdd}
+	out := geolite2_country_mmdb_out{Type: TypeIPInfoCountryMMDBOut}
+	// Reuse both converters on different files with the same record layout.
+	for _, code := range []string{"CN", "US"} {
+		first := mmdbIPInfo(code)
+		first["country"] = mmdbtype.String("First")
+		later := mmdbIPInfo(code)
+		later["country"] = mmdbtype.String("Later")
+		db := buildMMDB(t, "IPInfo-Lite",
+			mmdbRecord{"10.0.0.0/24", first},
+			mmdbRecord{"10.0.1.0/24", mmdbIPInfo("JP")},
+			mmdbRecord{"10.0.2.0/24", later},
+			mmdbRecord{"10.0.3.0/24", mmdbIPInfo("")},
+			mmdbRecord{"2001:db8::/48", first},
+			mmdbRecord{"2001:db8:1::/48", mmdbIPInfo("JP")},
+			mmdbRecord{"2001:db8:2::/48", mmdbIPInfo("")},
+		)
+		in.URI = writeTempFile(t, "source.mmdb", db)
+		in.Want = map[string]bool{code: true}
+		c, err := in.Input(lib.NewContainer())
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertContainer(t, c, map[string][]string{code: {"10.0.0.0/24", "10.0.2.0/24", "2001:db8::/48"}})
+
+		out.SourceMMDBURI = in.URI
+		info, err := out.GetExtraInfo()
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertExtraInfo(t, info, map[string]any{
+			code: ipInfoLite{CountryCode: code, Country: "First"},
+			"JP": ipInfoLite{CountryCode: "JP"},
+		})
+	}
+}

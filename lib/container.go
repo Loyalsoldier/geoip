@@ -19,6 +19,9 @@ type Container interface {
 
 type container struct {
 	entries map[string]Entry
+	// Only built-in entries guarantee that GetName stays equal to the map key.
+	// Once a custom entry is added, keep checking names during lookup.
+	checkNames bool
 }
 
 func NewContainer() Container {
@@ -64,11 +67,11 @@ func (c *container) Loop() <-chan Entry {
 	return ch
 }
 
-func (c *container) Add(entry Entry, opts ...IgnoreIPOption) error {
-	if isNilEntry(entry) {
+func (c *container) Add(e Entry, opts ...IgnoreIPOption) error {
+	if isNilEntry(e) {
 		return ErrInvalidEntry
 	}
-	name := normalizeEntryName(entry.GetName())
+	name := normalizeEntryName(e.GetName())
 	if name == "" {
 		return ErrInvalidEntryName
 	}
@@ -83,7 +86,7 @@ func (c *container) Add(entry Entry, opts ...IgnoreIPOption) error {
 
 	switch found {
 	case true:
-		if err := originalEntry.AddPrefixesFromEntry(entry, opts...); err != nil {
+		if err := originalEntry.AddPrefixesFromEntry(e, opts...); err != nil {
 			return err
 		}
 		c.entries[name] = originalEntry
@@ -91,13 +94,16 @@ func (c *container) Add(entry Entry, opts ...IgnoreIPOption) error {
 	case false:
 		switch ignoreIPType {
 		case IPv4:
-			entry.SetIPv4Builder(nil)
+			e.SetIPv4Builder(nil)
 		case IPv6:
-			entry.SetIPv6Builder(nil)
+			e.SetIPv6Builder(nil)
 		}
 
-		if entry.HasIPv4Builder() || entry.HasIPv6Builder() {
-			c.entries[name] = entry
+		if e.HasIPv4Builder() || e.HasIPv6Builder() {
+			c.entries[name] = e
+			if _, builtin := e.(*entry); !builtin {
+				c.checkNames = true
+			}
 		}
 	}
 
@@ -166,10 +172,11 @@ func (c *container) Remove(entry Entry, rCase CaseRemove, opts ...IgnoreIPOption
 
 func (c *container) Lookup(ipOrCidr string, searchList ...string) ([]string, bool, error) {
 	var addr netip.Addr
-	var addrOrPrefix any
+	var prefix netip.Prefix
+	var err error
 
 	if strings.Contains(ipOrCidr, "/") { // CIDR
-		prefix, err := netip.ParsePrefix(ipOrCidr)
+		prefix, err = netip.ParsePrefix(ipOrCidr)
 		if err != nil {
 			return nil, false, err
 		}
@@ -181,49 +188,50 @@ func (c *container) Lookup(ipOrCidr string, searchList ...string) ([]string, boo
 			addr = addr.Unmap()
 			prefix = netip.PrefixFrom(addr, prefix.Bits()-96)
 		}
-		addrOrPrefix = prefix
 	} else { // IP
-		var err error
 		addr, err = netip.ParseAddr(ipOrCidr)
 		if err != nil {
 			return nil, false, err
 		}
 		addr = addr.Unmap()
-		addrOrPrefix = addr
 	}
 
-	if addr.Is4() {
-		return c.lookup(addrOrPrefix, IPv4, searchList...)
-	}
-	return c.lookup(addrOrPrefix, IPv6, searchList...)
+	return c.lookup(addr, prefix, searchList)
 }
 
-func (c *container) lookup(addrOrPrefix any, iptype IPType, searchList ...string) ([]string, bool, error) {
-	searchMap := make(map[string]bool)
+func (c *container) lookup(addr netip.Addr, prefix netip.Prefix, searchList []string) ([]string, bool, error) {
+	selected := make(map[string]Entry)
 	for _, name := range searchList {
 		if name = normalizeEntryName(name); name != "" {
-			searchMap[name] = true
+			selected[name] = c.entries[name]
 		}
 	}
+	entries := c.entries
+	if len(selected) > 0 && !c.checkNames {
+		entries = selected
+	}
 
-	isfound := false
+	checkPrefix := prefix.IsValid() && !prefix.IsSingleIP()
 	result := make([]string, 0, 8)
-
-	for _, entry := range c.entries {
-		name := normalizeEntryName(entry.GetName())
-		if len(searchMap) > 0 && !searchMap[name] {
+	for name, entry := range entries {
+		if entry == nil { // requested name not in the container
 			continue
+		}
+		if c.checkNames {
+			name = normalizeEntryName(entry.GetName())
+			if _, ok := selected[name]; len(selected) > 0 && !ok {
+				continue
+			}
 		}
 
 		var ipset *netipx.IPSet
 		var err error
-		switch iptype {
-		case IPv4:
+		if addr.Is4() {
 			if !entry.HasIPv4Builder() {
 				continue
 			}
 			ipset, err = entry.GetIPv4Set()
-		case IPv6:
+		} else {
 			if !entry.HasIPv6Builder() {
 				continue
 			}
@@ -234,19 +242,12 @@ func (c *container) lookup(addrOrPrefix any, iptype IPType, searchList ...string
 			return nil, false, err
 		}
 
-		switch addrOrPrefix := addrOrPrefix.(type) {
-		case netip.Prefix:
-			if found := ipset.ContainsPrefix(addrOrPrefix); found {
-				isfound = true
-				result = append(result, name)
-			}
-		case netip.Addr:
-			if found := ipset.Contains(addrOrPrefix); found {
-				isfound = true
-				result = append(result, name)
-			}
+		// Contains uses binary search. A missing address rules out the entire
+		// prefix, but a hit still needs full coverage for non-host prefixes.
+		if ipset.Contains(addr) && (!checkPrefix || ipset.ContainsPrefix(prefix)) {
+			result = append(result, name)
 		}
 	}
 
-	return result, isfound, nil
+	return result, len(result) > 0, nil
 }

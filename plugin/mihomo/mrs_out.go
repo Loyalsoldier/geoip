@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -126,6 +125,11 @@ func (m *mrs_out) GetDescription() string {
 }
 
 func (m *mrs_out) Output(container lib.Container) error {
+	encoder, err := zstd.NewWriter(nil)
+	if err != nil {
+		return fmt.Errorf("❌ [type %s | action %s] %w", m.Type, m.Action, err)
+	}
+
 	for _, name := range m.filterAndSortList(container) {
 		entry, found := container.GetEntry(name)
 		if !found {
@@ -133,7 +137,7 @@ func (m *mrs_out) Output(container lib.Container) error {
 			continue
 		}
 
-		if err := m.generate(entry); err != nil {
+		if err := m.generate(entry, encoder); err != nil {
 			return fmt.Errorf("❌ [type %s | action %s] %w", m.Type, m.Action, err)
 		}
 	}
@@ -185,7 +189,7 @@ func (m *mrs_out) filterAndSortList(container lib.Container) []string {
 	return list
 }
 
-func (m *mrs_out) generate(entry lib.Entry) error {
+func (m *mrs_out) generate(entry lib.Entry, encoder *zstd.Encoder) error {
 	ipRanges, err := entry.MarshalIPRange(lib.GetIgnoreIPType(m.OnlyIPType))
 	if err != nil {
 		return err
@@ -196,14 +200,10 @@ func (m *mrs_out) generate(entry lib.Entry) error {
 	}
 
 	filename := strings.ToLower(entry.GetName()) + ".mrs"
-	if err := m.writeFile(filename, ipRanges); err != nil {
-		return err
-	}
-
-	return nil
+	return m.writeFile(filename, ipRanges, encoder)
 }
 
-func (m *mrs_out) writeFile(filename string, ipRanges []netipx.IPRange) error {
+func (m *mrs_out) writeFile(filename string, ipRanges []netipx.IPRange, encoder *zstd.Encoder) error {
 	if err := os.MkdirAll(m.OutputDir, 0755); err != nil {
 		return err
 	}
@@ -214,8 +214,9 @@ func (m *mrs_out) writeFile(filename string, ipRanges []netipx.IPRange) error {
 	}
 	defer f.Close()
 
-	err = m.convertToMrs(ipRanges, f)
-	if err != nil {
+	// Start an independent stream per file, reusing the encoder's buffers.
+	encoder.Reset(f)
+	if err := convertToMrs(ipRanges, encoder); err != nil {
 		return err
 	}
 
@@ -224,11 +225,7 @@ func (m *mrs_out) writeFile(filename string, ipRanges []netipx.IPRange) error {
 	return nil
 }
 
-func (m *mrs_out) convertToMrs(ipRanges []netipx.IPRange, w io.Writer) (err error) {
-	encoder, err := zstd.NewWriter(w)
-	if err != nil {
-		return err
-	}
+func convertToMrs(ipRanges []netipx.IPRange, encoder *zstd.Encoder) (err error) {
 	defer func() {
 		if closeErr := encoder.Close(); err == nil {
 			err = closeErr
@@ -280,14 +277,16 @@ func (m *mrs_out) convertToMrs(ipRanges []netipx.IPRange, w io.Writer) (err erro
 		return err
 	}
 
+	// As16 already returns the address bytes in network order.
+	var addr [16]byte
 	for _, ipRange := range ipRanges {
-		err = binary.Write(encoder, binary.BigEndian, ipRange.From().As16())
-		if err != nil {
+		addr = ipRange.From().As16()
+		if _, err := encoder.Write(addr[:]); err != nil {
 			return err
 		}
 
-		err = binary.Write(encoder, binary.BigEndian, ipRange.To().As16())
-		if err != nil {
+		addr = ipRange.To().As16()
+		if _, err := encoder.Write(addr[:]); err != nil {
 			return err
 		}
 	}

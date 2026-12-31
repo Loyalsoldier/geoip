@@ -307,11 +307,14 @@ func TestContainerLookup(t *testing.T) {
 		{name: "ipv4 cidr contained", query: "192.168.0.0/24", want: []string{"CN", "US"}},
 		{name: "ipv4 cidr /23 only cn", query: "192.168.0.5/23", want: []string{"CN"}},
 		{name: "ipv4 cidr too wide", query: "192.168.0.0/22", want: []string{}},
+		{name: "ipv4 host cidr", query: "192.168.1.1/32", want: []string{"CN"}},
 		{name: "ipv6 ip", query: "2001:db8::1", want: []string{"CN", "V6ONLY"}},
 		{name: "ipv6 cidr", query: "2001:db8:1::/48", want: []string{"CN"}},
+		{name: "ipv6 host cidr", query: "2001:db8::1/128", want: []string{"CN", "V6ONLY"}},
 		{name: "mapped ip", query: "::ffff:192.168.1.1", want: []string{"CN"}},
 		{name: "mapped cidr /120", query: "::ffff:192.168.0.0/120", want: []string{"CN", "US"}},
 		{name: "mapped cidr /119", query: "::ffff:192.168.0.0/119", want: []string{"CN"}},
+		{name: "mapped host cidr", query: "::ffff:192.168.0.1/128", want: []string{"CN", "US"}},
 		{name: "mapped cidr /96", query: "::ffff:0.0.0.0/96", want: []string{}},
 		{name: "mapped cidr bits too small", query: "::ffff:192.168.0.0/95", wantErr: ErrInvalidCIDR, anyErr: true},
 		{name: "mapped cidr bits too large", query: "::ffff:192.168.0.0/129", anyErr: true},
@@ -320,6 +323,8 @@ func TestContainerLookup(t *testing.T) {
 		{name: "malformed cidr", query: "192.168.0.0/33", anyErr: true},
 		{name: "search list filters", query: "192.168.0.1", searchList: []string{" us ", "", "v6only"}, want: []string{"US"}},
 		{name: "search list all blank", query: "192.168.0.1", searchList: []string{"  "}, want: []string{"CN", "US"}},
+		{name: "search list unknown", query: "192.168.0.1", searchList: []string{" ", "unknown"}, want: []string{}},
+		{name: "search list duplicates", query: "192.168.0.1/24", searchList: []string{" cn ", "CN", "missing"}, want: []string{"CN"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -334,6 +339,36 @@ func TestContainerLookup(t *testing.T) {
 				t.Errorf("found = %v, want %v", found, len(tt.want) > 0)
 			}
 		})
+	}
+}
+
+func TestContainerLookupPrefixWithGap(t *testing.T) {
+	c := NewContainer()
+	if err := c.Add(newEntryWith(t, "gap", "192.0.2.0/26", "192.0.2.128/25", "2001:db8::/66", "2001:db8:0:0:8000::/65")); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"192.0.2.255/24", "::ffff:192.0.2.0/120", "2001:db8::/64"} {
+		if got, found, err := c.Lookup(query); err != nil || found || len(got) != 0 {
+			t.Fatalf("Lookup(%q) = %v, %v, %v; expected no match", query, got, found, err)
+		}
+	}
+}
+
+func TestContainerLookupSelectedBuilders(t *testing.T) {
+	c := NewContainer()
+	bad := newTestEntry("bad")
+	bad.SetIPv4Builder(brokenBuilder())
+	if err := c.Add(bad); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Add(newEntryWith(t, "ok", "192.0.2.0/24")); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := c.Lookup("192.0.2.1", "ok"); err != nil || !found || bad.IsFinalized() {
+		t.Fatalf("unexpected filtered lookup: found=%v err=%v finalized=%v", found, err, bad.IsFinalized())
+	}
+	if got, found, err := c.Lookup("192.0.2.1", "bad"); err == nil || found || got != nil {
+		t.Fatalf("expected builder error, got %v, %v, %v", got, found, err)
 	}
 }
 
@@ -402,6 +437,22 @@ type rawNameEntry struct {
 }
 
 func (r rawNameEntry) GetName() string { return r.raw }
+
+func TestContainerLookupCustomEntryName(t *testing.T) {
+	c := NewContainer()
+	e := &rawNameEntry{newEntryWith(t, "cn", "192.0.2.1"), " cn "}
+	if err := c.Add(e); err != nil {
+		t.Fatal(err)
+	}
+	e.raw = " other "
+	for _, search := range [][]string{nil, {"OTHER", "other"}} {
+		got, found, err := c.Lookup("192.0.2.1", search...)
+		if err != nil || !found {
+			t.Fatalf("Lookup = %v, %v, %v", got, found, err)
+		}
+		assertStrings(t, got, []string{"OTHER"})
+	}
+}
 
 func TestContainerNormalizesCustomEntryName(t *testing.T) {
 	c := NewContainer()
