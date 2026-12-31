@@ -18,7 +18,8 @@ type Container interface {
 }
 
 type container struct {
-	entries map[string]Entry
+	entries          map[string]Entry
+	hasCustomEntries bool
 }
 
 func NewContainer() Container {
@@ -64,11 +65,11 @@ func (c *container) Loop() <-chan Entry {
 	return ch
 }
 
-func (c *container) Add(entry Entry, opts ...IgnoreIPOption) error {
-	if isNilEntry(entry) {
+func (c *container) Add(e Entry, opts ...IgnoreIPOption) error {
+	if isNilEntry(e) {
 		return ErrInvalidEntry
 	}
-	name := normalizeEntryName(entry.GetName())
+	name := normalizeEntryName(e.GetName())
 	if name == "" {
 		return ErrInvalidEntryName
 	}
@@ -83,7 +84,7 @@ func (c *container) Add(entry Entry, opts ...IgnoreIPOption) error {
 
 	switch found {
 	case true:
-		if err := originalEntry.AddPrefixesFromEntry(entry, opts...); err != nil {
+		if err := originalEntry.AddPrefixesFromEntry(e, opts...); err != nil {
 			return err
 		}
 		c.entries[name] = originalEntry
@@ -91,13 +92,16 @@ func (c *container) Add(entry Entry, opts ...IgnoreIPOption) error {
 	case false:
 		switch ignoreIPType {
 		case IPv4:
-			entry.SetIPv4Builder(nil)
+			e.SetIPv4Builder(nil)
 		case IPv6:
-			entry.SetIPv6Builder(nil)
+			e.SetIPv6Builder(nil)
 		}
 
-		if entry.HasIPv4Builder() || entry.HasIPv6Builder() {
-			c.entries[name] = entry
+		if e.HasIPv4Builder() || e.HasIPv6Builder() {
+			c.entries[name] = e
+			if _, builtIn := e.(*entry); !builtIn {
+				c.hasCustomEntries = true
+			}
 		}
 	}
 
@@ -206,47 +210,62 @@ func (c *container) lookup(addrOrPrefix any, iptype IPType, searchList ...string
 		}
 	}
 
-	isfound := false
 	result := make([]string, 0, 8)
-
-	for _, entry := range c.entries {
-		name := normalizeEntryName(entry.GetName())
-		if len(searchMap) > 0 && !searchMap[name] {
-			continue
-		}
-
+	match := func(name string, entry Entry) error {
 		var ipset *netipx.IPSet
 		var err error
 		switch iptype {
 		case IPv4:
 			if !entry.HasIPv4Builder() {
-				continue
+				return nil
 			}
 			ipset, err = entry.GetIPv4Set()
 		case IPv6:
 			if !entry.HasIPv6Builder() {
-				continue
+				return nil
 			}
 			ipset, err = entry.GetIPv6Set()
 		}
 
 		if err != nil {
-			return nil, false, err
+			return err
 		}
 
 		switch addrOrPrefix := addrOrPrefix.(type) {
 		case netip.Prefix:
-			if found := ipset.ContainsPrefix(addrOrPrefix); found {
-				isfound = true
+			if ipset.ContainsPrefix(addrOrPrefix) {
 				result = append(result, name)
 			}
 		case netip.Addr:
-			if found := ipset.Contains(addrOrPrefix); found {
-				isfound = true
+			if ipset.Contains(addrOrPrefix) {
 				result = append(result, name)
+			}
+		}
+		return nil
+	}
+
+	if !c.hasCustomEntries && len(searchMap) > 0 && len(searchMap) < len(c.entries) {
+		for name := range searchMap {
+			if entry, ok := c.entries[name]; ok {
+				if err := match(name, entry); err != nil {
+					return nil, false, err
+				}
+			}
+		}
+	} else {
+		for name, entry := range c.entries {
+			// A custom entry can change its name after insertion.
+			if c.hasCustomEntries {
+				name = normalizeEntryName(entry.GetName())
+			}
+			if len(searchMap) > 0 && !searchMap[name] {
+				continue
+			}
+			if err := match(name, entry); err != nil {
+				return nil, false, err
 			}
 		}
 	}
 
-	return result, isfound, nil
+	return result, len(result) > 0, nil
 }
