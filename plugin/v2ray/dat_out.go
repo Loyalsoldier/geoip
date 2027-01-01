@@ -249,11 +249,11 @@ func (g *geoip_dat_out) generateGeoIP(entry lib.Entry) (*GeoIP, error) {
 	}
 
 	v2rayCIDR := make([]*CIDR, 0, len(entryCidr))
-	for _, prefix := range entryCidr {
-		v2rayCIDR = append(v2rayCIDR, &CIDR{
-			Ip:     prefix.Addr().AsSlice(),
-			Prefix: uint32(prefix.Bits()),
-		})
+	cidrs := make([]CIDR, len(entryCidr))
+	for i, prefix := range entryCidr {
+		cidrs[i].Ip = prefix.Addr().AsSlice()
+		cidrs[i].Prefix = uint32(prefix.Bits())
+		v2rayCIDR = append(v2rayCIDR, &cidrs[i])
 	}
 
 	if len(v2rayCIDR) > 0 {

@@ -544,17 +544,22 @@ func (e *entry) MarshalPrefix(opts ...IgnoreIPOption) ([]netip.Prefix, error) {
 		return nil, err
 	}
 
-	var ipv4Prefixes, ipv6Prefixes []netip.Prefix
+	var ipv4Ranges, ipv6Ranges []netipx.IPRange
 	if !disableIPv4 && e.hasIPv4Set() {
-		ipv4Prefixes = e.ipv4Set.Prefixes()
+		ipv4Ranges = e.ipv4Set.Ranges()
 	}
 	if !disableIPv6 && e.hasIPv6Set() {
-		ipv6Prefixes = e.ipv6Set.Prefixes()
+		ipv6Ranges = e.ipv6Set.Ranges()
 	}
 
-	prefixes := make([]netip.Prefix, 0, len(ipv4Prefixes)+len(ipv6Prefixes))
-	prefixes = append(prefixes, ipv4Prefixes...)
-	prefixes = append(prefixes, ipv6Prefixes...)
+	// Each range has at least one prefix.
+	prefixes := make([]netip.Prefix, 0, len(ipv4Ranges)+len(ipv6Ranges))
+	for _, r := range ipv4Ranges {
+		prefixes = r.AppendPrefixes(prefixes)
+	}
+	for _, r := range ipv6Ranges {
+		prefixes = r.AppendPrefixes(prefixes)
+	}
 
 	if len(prefixes) > 0 {
 		return prefixes, nil
@@ -595,9 +600,21 @@ func (e *entry) MarshalText(opts ...IgnoreIPOption) ([]string, error) {
 		return nil, err
 	}
 
-	cidrList := make([]string, 0, len(prefixes))
+	// Format all the prefixes into one string and slice it,
+	// instead of allocating a string for each of them.
+	buf := make([]byte, 0, len(prefixes)*len("255.255.255.255/32"))
+	ends := make([]int, 0, len(prefixes))
 	for _, prefix := range prefixes {
-		cidrList = append(cidrList, prefix.String())
+		buf = prefix.AppendTo(buf)
+		ends = append(ends, len(buf))
+	}
+
+	text := string(buf)
+	cidrList := make([]string, 0, len(prefixes))
+	start := 0
+	for _, end := range ends {
+		cidrList = append(cidrList, text[start:end])
+		start = end
 	}
 
 	return cidrList, nil

@@ -19,6 +19,8 @@ const (
 	DescSRSIn = "Convert sing-box SRS data to other formats"
 )
 
+var entryNameRegexp = regexp.MustCompile(`^[a-zA-Z0-9_.\-]+$`)
+
 func init() {
 	lib.RegisterInputConfigCreator(TypeSRSIn, func(action lib.Action, data json.RawMessage) (lib.InputConverter, error) {
 		return NewSRSInFromBytes(action, data)
@@ -208,7 +210,7 @@ func (s *srs_in) walkLocalFile(path, name string, entries map[string]lib.Entry) 
 		entryName = filepath.Base(path)
 
 		// check filename
-		if !regexp.MustCompile(`^[a-zA-Z0-9_.\-]+$`).MatchString(entryName) {
+		if !entryNameRegexp.MatchString(entryName) {
 			return fmt.Errorf("filename %s cannot be entry name, please remove special characters in it", entryName)
 		}
 
@@ -267,14 +269,17 @@ func (s *srs_in) generateEntries(name string, reader io.Reader, entries map[stri
 		entry = lib.NewEntry(name)
 	}
 
-	plainRuleSet, err := srs.Read(reader, true)
+	plainRuleSet, err := srs.Read(reader, false)
 	if err != nil {
 		return err
 	}
 
 	for _, rule := range plainRuleSet.Options.Rules {
-		for _, cidrStr := range rule.DefaultOptions.IPCIDR {
-			if err := entry.AddPrefix(cidrStr); err != nil {
+		if rule.DefaultOptions.IPSet == nil {
+			continue
+		}
+		for _, prefix := range rule.DefaultOptions.IPSet.Prefixes() {
+			if err := entry.AddPrefix(prefix); err != nil {
 				return err
 			}
 		}

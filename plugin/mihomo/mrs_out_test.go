@@ -455,3 +455,32 @@ func decompressZstd(t *testing.T, data []byte) []byte {
 	}
 	return out.Bytes()
 }
+
+func TestMRSOut_convertToMrsReusesEncoder(t *testing.T) {
+	m := &mrs_out{}
+	first := []netipx.IPRange{netipx.MustParseIPRange("1.0.0.0-1.0.0.255")}
+	second := []netipx.IPRange{netipx.MustParseIPRange("2001:db8::-2001:db8::ffff")}
+
+	convert := func(ipRanges []netipx.IPRange) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := m.convertToMrs(ipRanges, &buf); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+
+	want := convert(first)
+	convert(second)
+	if got := convert(first); !bytes.Equal(got, want) {
+		t.Error("output changed after the encoder was used for another list")
+	}
+
+	// A failed write must not affect the following files.
+	if err := m.convertToMrs(first, errWriter{errors.New("write error")}); err == nil {
+		t.Fatal("expected write error")
+	}
+	if got := convert(first); !bytes.Equal(got, want) {
+		t.Error("output changed after a failed write")
+	}
+}
