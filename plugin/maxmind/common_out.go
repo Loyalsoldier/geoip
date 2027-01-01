@@ -256,7 +256,17 @@ func (g *geolite2_country_mmdb_out) GetExtraInfo() (map[string]any, error) {
 	}
 
 	infoList := make(map[string]any)
+	// Networks usually share data records, so only decode each record once.
+	decoded := make(map[uintptr]bool)
 	for network := range db.Networks() {
+		if err := network.Err(); err != nil {
+			return nil, err
+		}
+		if decoded[network.Offset()] {
+			continue
+		}
+		decoded[network.Offset()] = true
+
 		switch g.Type {
 		case TypeGeoLite2CountryMMDBOut:
 			var record geoip2.Country

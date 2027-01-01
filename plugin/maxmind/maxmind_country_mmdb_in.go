@@ -109,37 +109,21 @@ func (g *geolite2_country_mmdb_in) generateEntries(content []byte, entries map[s
 		return err
 	}
 
+	// Networks usually share data records, so only decode each record once.
+	names := make(map[uintptr]string)
+
 	for network := range db.Networks() {
-		var name string
-		var err error
+		if err := network.Err(); err != nil {
+			return err
+		}
 
-		switch g.Type {
-		case TypeGeoLite2CountryMMDBIn, TypeDBIPCountryMMDBIn:
-			var record geoip2.Country
-			err = network.Decode(&record)
+		name, decoded := names[network.Offset()]
+		if !decoded {
+			name, err = g.decodeName(network)
 			if err != nil {
 				return err
 			}
-
-			switch {
-			case strings.TrimSpace(record.Country.ISOCode) != "":
-				name = strings.ToUpper(strings.TrimSpace(record.Country.ISOCode))
-			case strings.TrimSpace(record.RegisteredCountry.ISOCode) != "":
-				name = strings.ToUpper(strings.TrimSpace(record.RegisteredCountry.ISOCode))
-			case strings.TrimSpace(record.RepresentedCountry.ISOCode) != "":
-				name = strings.ToUpper(strings.TrimSpace(record.RepresentedCountry.ISOCode))
-			}
-
-		case TypeIPInfoCountryMMDBIn:
-			var record ipInfoLite
-			err = network.Decode(&record)
-			if err != nil {
-				return err
-			}
-			name = strings.ToUpper(strings.TrimSpace(record.CountryCode))
-
-		default:
-			return lib.ErrNotSupportedFormat
+			names[network.Offset()] = name
 		}
 
 		if name == "" || !network.Found() {
@@ -163,4 +147,35 @@ func (g *geolite2_country_mmdb_in) generateEntries(content []byte, entries map[s
 	}
 
 	return nil
+}
+
+// decodeName returns the list name which the data record of the network belongs to.
+func (g *geolite2_country_mmdb_in) decodeName(network maxminddb.Result) (string, error) {
+	switch g.Type {
+	case TypeGeoLite2CountryMMDBIn, TypeDBIPCountryMMDBIn:
+		var record geoip2.Country
+		if err := network.Decode(&record); err != nil {
+			return "", err
+		}
+
+		switch {
+		case strings.TrimSpace(record.Country.ISOCode) != "":
+			return strings.ToUpper(strings.TrimSpace(record.Country.ISOCode)), nil
+		case strings.TrimSpace(record.RegisteredCountry.ISOCode) != "":
+			return strings.ToUpper(strings.TrimSpace(record.RegisteredCountry.ISOCode)), nil
+		case strings.TrimSpace(record.RepresentedCountry.ISOCode) != "":
+			return strings.ToUpper(strings.TrimSpace(record.RepresentedCountry.ISOCode)), nil
+		}
+		return "", nil
+
+	case TypeIPInfoCountryMMDBIn:
+		var record ipInfoLite
+		if err := network.Decode(&record); err != nil {
+			return "", err
+		}
+		return strings.ToUpper(strings.TrimSpace(record.CountryCode)), nil
+
+	default:
+		return "", lib.ErrNotSupportedFormat
+	}
 }

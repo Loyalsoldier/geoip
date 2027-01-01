@@ -44,6 +44,25 @@ type geolite2_country_mmdb_out struct {
 	SourceMMDBURI string
 }
 
+// recordKeyGenerator identifies a record by the name of the entry it is made from,
+// as all the networks of an entry share one record. It is much cheaper than the
+// default generator, which serializes and hashes the whole record for each network.
+type recordKeyGenerator struct{}
+
+func (recordKeyGenerator) Key(record mmdbtype.DataType) ([]byte, error) {
+	if record, ok := record.(mmdbtype.Map); ok {
+		if country, ok := record["country"].(mmdbtype.Map); ok {
+			if code, ok := country["iso_code"].(mmdbtype.String); ok {
+				return []byte(code), nil
+			}
+		}
+		if code, ok := record["country_code"].(mmdbtype.String); ok {
+			return []byte(code), nil
+		}
+	}
+	return nil, fmt.Errorf("record has no country code: %v", record)
+}
+
 func NewGeoLite2CountryMMDBOut(action lib.Action, opts ...lib.OutputOption) (lib.OutputConverter, error) {
 	return newGeoLite2CountryMMDBOut(TypeGeoLite2CountryMMDBOut, DescGeoLite2CountryMMDBOut, action, opts...)
 }
@@ -94,6 +113,7 @@ func (g *geolite2_country_mmdb_out) Output(container lib.Container) error {
 			Languages:               dbLanguages,
 			RecordSize:              recordSize,
 			IncludeReservedNetworks: true,
+			KeyGenerator:            recordKeyGenerator{},
 		},
 	)
 	if err != nil {

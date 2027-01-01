@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/Loyalsoldier/geoip/lib"
 	"github.com/klauspost/compress/zstd"
@@ -23,6 +24,8 @@ const (
 
 var (
 	defaultOutputDir = filepath.Join("./", "output", "mrs")
+
+	encoderPool sync.Pool // of *zstd.Encoder
 )
 
 func init() {
@@ -225,14 +228,21 @@ func (m *mrs_out) writeFile(filename string, ipRanges []netipx.IPRange) error {
 }
 
 func (m *mrs_out) convertToMrs(ipRanges []netipx.IPRange, w io.Writer) (err error) {
-	encoder, err := zstd.NewWriter(w)
-	if err != nil {
-		return err
+	// An encoder allocates megabytes of buffers, so reuse it for the following files.
+	encoder, ok := encoderPool.Get().(*zstd.Encoder)
+	if ok {
+		encoder.Reset(w)
+	} else {
+		encoder, err = zstd.NewWriter(w)
+		if err != nil {
+			return err
+		}
 	}
 	defer func() {
 		if closeErr := encoder.Close(); err == nil {
 			err = closeErr
 		}
+		encoderPool.Put(encoder)
 	}()
 
 	// header
@@ -280,17 +290,12 @@ func (m *mrs_out) convertToMrs(ipRanges []netipx.IPRange, w io.Writer) (err erro
 		return err
 	}
 
+	rules := make([]byte, 0, len(ipRanges)*32)
 	for _, ipRange := range ipRanges {
-		err = binary.Write(encoder, binary.BigEndian, ipRange.From().As16())
-		if err != nil {
-			return err
-		}
-
-		err = binary.Write(encoder, binary.BigEndian, ipRange.To().As16())
-		if err != nil {
-			return err
-		}
+		from, to := ipRange.From().As16(), ipRange.To().As16()
+		rules = append(rules, from[:]...)
+		rules = append(rules, to[:]...)
 	}
-
-	return nil
+	_, err = encoder.Write(rules)
+	return err
 }
