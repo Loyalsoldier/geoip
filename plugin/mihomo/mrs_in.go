@@ -20,6 +20,8 @@ import (
 
 var mrsMagicBytes = [4]byte{'M', 'R', 'S', 1} // MRSv1
 
+var filenameRegexp = regexp.MustCompile(`^[a-zA-Z0-9_.\-]+$`)
+
 const (
 	TypeMRSIn = "mihomoMRS"
 	DescMRSIn = "Convert mihomo MRS data to other formats"
@@ -214,7 +216,7 @@ func (m *mrs_in) walkLocalFile(path, name string, entries map[string]lib.Entry) 
 		entryName = filepath.Base(path)
 
 		// check filename
-		if !regexp.MustCompile(`^[a-zA-Z0-9_.\-]+$`).MatchString(entryName) {
+		if !filenameRegexp.MatchString(entryName) {
 			return fmt.Errorf("filename %s cannot be entry name, please remove special characters in it", entryName)
 		}
 
@@ -360,22 +362,25 @@ func (m *mrs_in) parseMRS(data []byte, entry lib.Entry) error {
 		return fmt.Errorf("invalid MRS rule length")
 	}
 
+	// Addresses are plain 16-byte arrays, so they are read directly into a buffer,
+	// and the buffer of prefixes is reused for all the IP ranges.
+	var a16 [16]byte
+	var prefixes []netip.Prefix
 	for i := int64(0); i < ruleLength; i++ {
-		var a16 [16]byte
-		err = binary.Read(reader, binary.BigEndian, &a16)
+		_, err = io.ReadFull(reader, a16[:])
 		if err != nil {
 			return err
 		}
 		from := netip.AddrFrom16(a16).Unmap()
 
-		err = binary.Read(reader, binary.BigEndian, &a16)
+		_, err = io.ReadFull(reader, a16[:])
 		if err != nil {
 			return err
 		}
 		to := netip.AddrFrom16(a16).Unmap()
 
-		iprange := netipx.IPRangeFrom(from, to)
-		for _, prefix := range iprange.Prefixes() {
+		prefixes = netipx.IPRangeFrom(from, to).AppendPrefixes(prefixes[:0])
+		for _, prefix := range prefixes {
 			if err := entry.AddPrefix(prefix); err != nil {
 				return err
 			}
