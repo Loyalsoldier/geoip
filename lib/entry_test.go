@@ -143,8 +143,8 @@ func TestEntryProcessPrefix(t *testing.T) {
 			got, gotType, err := e.processPrefix(tt.input)
 			assertErr(t, err, tt.wantErr, tt.wantErr != nil)
 			if tt.wantErr != nil {
-				if got != nil || gotType != "" {
-					t.Fatalf("expected nil prefix and empty type on error, got %v %q", got, gotType)
+				if got != (netip.Prefix{}) || gotType != "" {
+					t.Fatalf("expected zero prefix and empty type on error, got %v %q", got, gotType)
 				}
 				return
 			}

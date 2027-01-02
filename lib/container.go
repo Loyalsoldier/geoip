@@ -206,6 +206,12 @@ func (c *container) lookup(addrOrPrefix any, iptype IPType, searchList ...string
 		}
 	}
 
+	var first, last netip.Addr
+	if prefix, ok := addrOrPrefix.(netip.Prefix); ok {
+		ipRange := netipx.RangeOfPrefix(prefix)
+		first, last = ipRange.From(), ipRange.To()
+	}
+
 	isfound := false
 	result := make([]string, 0, 8)
 
@@ -236,7 +242,9 @@ func (c *container) lookup(addrOrPrefix any, iptype IPType, searchList ...string
 
 		switch addrOrPrefix := addrOrPrefix.(type) {
 		case netip.Prefix:
-			if found := ipset.ContainsPrefix(addrOrPrefix); found {
+			// ContainsPrefix scans all ranges of the set. Rule out most sets
+			// with two binary searches first.
+			if ipset.Contains(first) && ipset.Contains(last) && ipset.ContainsPrefix(addrOrPrefix) {
 				isfound = true
 				result = append(result, name)
 			}

@@ -208,6 +208,7 @@ func (g *geoip_dat_in) generateEntries(reader io.Reader, entries map[string]lib.
 			entry = lib.NewEntry(name)
 		}
 
+		var prefix netip.Prefix // passed by pointer to avoid an allocation per CIDR
 		for _, v2rayCIDR := range geoip.Cidr {
 			ip := v2rayCIDR.GetIp()
 			bits := v2rayCIDR.GetPrefix()
@@ -218,7 +219,8 @@ func (g *geoip_dat_in) generateEntries(reader io.Reader, entries map[string]lib.
 			if addr.Is4In6() && bits <= 32 {
 				addr = addr.Unmap()
 			}
-			if err := entry.AddPrefix(netip.PrefixFrom(addr, int(bits))); err != nil {
+			prefix = netip.PrefixFrom(addr, int(bits))
+			if err := entry.AddPrefix(&prefix); err != nil {
 				return err
 			}
 		}

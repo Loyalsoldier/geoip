@@ -256,7 +256,17 @@ func (g *geolite2_country_mmdb_out) GetExtraInfo() (map[string]any, error) {
 	}
 
 	infoList := make(map[string]any)
+	// Many networks share the same data record, which needs to be handled only
+	// once as the first record of a country takes precedence.
+	seen := make(map[uintptr]struct{})
 	for network := range db.Networks() {
+		if network.Found() {
+			if _, found := seen[network.Offset()]; found {
+				continue
+			}
+			seen[network.Offset()] = struct{}{}
+		}
+
 		switch g.Type {
 		case TypeGeoLite2CountryMMDBOut:
 			var record geoip2.Country

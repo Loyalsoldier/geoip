@@ -3,6 +3,7 @@ package maxmind
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"os"
 	"strings"
 
@@ -109,37 +110,22 @@ func (g *geolite2_country_mmdb_in) generateEntries(content []byte, entries map[s
 		return err
 	}
 
+	// Many networks share the same data record, which needs to be decoded only once.
+	names := make(map[uintptr]string)
+	var prefix netip.Prefix // passed by pointer to avoid an allocation per network
 	for network := range db.Networks() {
-		var name string
-		var err error
-
-		switch g.Type {
-		case TypeGeoLite2CountryMMDBIn, TypeDBIPCountryMMDBIn:
-			var record geoip2.Country
-			err = network.Decode(&record)
+		name, decoded := "", false
+		if network.Found() {
+			name, decoded = names[network.Offset()]
+		}
+		if !decoded {
+			name, err = g.decodeName(network)
 			if err != nil {
 				return err
 			}
-
-			switch {
-			case strings.TrimSpace(record.Country.ISOCode) != "":
-				name = strings.ToUpper(strings.TrimSpace(record.Country.ISOCode))
-			case strings.TrimSpace(record.RegisteredCountry.ISOCode) != "":
-				name = strings.ToUpper(strings.TrimSpace(record.RegisteredCountry.ISOCode))
-			case strings.TrimSpace(record.RepresentedCountry.ISOCode) != "":
-				name = strings.ToUpper(strings.TrimSpace(record.RepresentedCountry.ISOCode))
+			if network.Found() {
+				names[network.Offset()] = name
 			}
-
-		case TypeIPInfoCountryMMDBIn:
-			var record ipInfoLite
-			err = network.Decode(&record)
-			if err != nil {
-				return err
-			}
-			name = strings.ToUpper(strings.TrimSpace(record.CountryCode))
-
-		default:
-			return lib.ErrNotSupportedFormat
 		}
 
 		if name == "" || !network.Found() {
@@ -155,12 +141,48 @@ func (g *geolite2_country_mmdb_in) generateEntries(content []byte, entries map[s
 			entry = lib.NewEntry(name)
 		}
 
-		if err := entry.AddPrefix(network.Prefix()); err != nil {
+		prefix = network.Prefix()
+		if err := entry.AddPrefix(&prefix); err != nil {
 			return err
 		}
 
-		entries[name] = entry
+		if !found {
+			entries[name] = entry
+		}
 	}
 
 	return nil
+}
+
+// decodeName returns the list name of the network, which is empty if the
+// network does not belong to any country.
+func (g *geolite2_country_mmdb_in) decodeName(network maxminddb.Result) (string, error) {
+	switch g.Type {
+	case TypeGeoLite2CountryMMDBIn, TypeDBIPCountryMMDBIn:
+		var record geoip2.Country
+		if err := network.Decode(&record); err != nil {
+			return "", err
+		}
+
+		for _, isoCode := range []string{
+			record.Country.ISOCode,
+			record.RegisteredCountry.ISOCode,
+			record.RepresentedCountry.ISOCode,
+		} {
+			if isoCode = strings.TrimSpace(isoCode); isoCode != "" {
+				return strings.ToUpper(isoCode), nil
+			}
+		}
+		return "", nil
+
+	case TypeIPInfoCountryMMDBIn:
+		var record ipInfoLite
+		if err := network.Decode(&record); err != nil {
+			return "", err
+		}
+		return strings.ToUpper(strings.TrimSpace(record.CountryCode)), nil
+
+	default:
+		return "", lib.ErrNotSupportedFormat
+	}
 }

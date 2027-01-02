@@ -1,9 +1,11 @@
 package maxmind
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,9 +13,9 @@ import (
 
 	"github.com/Loyalsoldier/geoip/lib"
 	"github.com/maxmind/mmdbwriter"
+	"github.com/maxmind/mmdbwriter/inserter"
 	"github.com/maxmind/mmdbwriter/mmdbtype"
 	"github.com/oschwald/geoip2-golang/v2"
-	"go4.org/netipx"
 )
 
 const (
@@ -94,6 +96,7 @@ func (g *geolite2_country_mmdb_out) Output(container lib.Container) error {
 			Languages:               dbLanguages,
 			RecordSize:              recordSize,
 			IncludeReservedNetworks: true,
+			KeyGenerator:            new(recordKeyGenerator),
 		},
 	)
 	if err != nil {
@@ -377,8 +380,28 @@ func (g *geolite2_country_mmdb_out) marshalData(writer *mmdbwriter.Tree, entry l
 		}
 	}
 
+	// The tree only reads the network while inserting, so one IPv6 network is
+	// reused for all prefixes. IPv4 prefixes are inserted below ::/96, which is
+	// where the tree puts IPv4 networks.
+	insertRecord := inserter.ReplaceWith(record)
+	network := &net.IPNet{IP: make(net.IP, net.IPv6len), Mask: make(net.IPMask, net.IPv6len)}
 	for _, prefix := range entryCidr {
-		if err := writer.Insert(netipx.PrefixIPNet(prefix), record); err != nil {
+		bits := prefix.Bits()
+		if addr := prefix.Addr(); addr.Is4() {
+			a4 := addr.As4()
+			clear(network.IP)
+			copy(network.IP[12:], a4[:])
+			bits += 96
+		} else {
+			a16 := addr.As16()
+			copy(network.IP, a16[:])
+		}
+		for i := range network.Mask {
+			ones := min(max(bits-i*8, 0), 8)
+			network.Mask[i] = ^byte(0xff >> ones)
+		}
+
+		if err := writer.InsertFunc(network, insertRecord); err != nil {
 			return err
 		}
 	}
@@ -397,8 +420,11 @@ func (g *geolite2_country_mmdb_out) writeFile(filename string, writer *mmdbwrite
 	}
 	defer f.Close()
 
-	_, err = writer.WriteTo(f)
-	if err != nil {
+	buf := bufio.NewWriterSize(f, 1<<20)
+	if _, err := writer.WriteTo(buf); err != nil {
+		return err
+	}
+	if err := buf.Flush(); err != nil {
 		return err
 	}
 
