@@ -17,6 +17,8 @@ const (
 	DescTextIn = "Convert plaintext IP & CIDR to other formats"
 )
 
+var filenameRegexp = regexp.MustCompile(`^[a-zA-Z0-9_.\-]+$`)
+
 func init() {
 	lib.RegisterInputConfigCreator(TypeTextIn, func(action lib.Action, data json.RawMessage) (lib.InputConverter, error) {
 		return NewTextInFromBytes(action, data)
@@ -130,7 +132,7 @@ func (t *text_in) walkLocalFile(path, name string, entries map[string]lib.Entry)
 		entryName = filepath.Base(path)
 
 		// check filename
-		if !regexp.MustCompile(`^[a-zA-Z0-9_.\-]+$`).MatchString(entryName) {
+		if !filenameRegexp.MatchString(entryName) {
 			return fmt.Errorf("filename %s cannot be entry name, please remove special characters in it", entryName)
 		}
 

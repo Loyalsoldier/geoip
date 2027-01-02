@@ -1,7 +1,6 @@
 package plaintext
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -154,86 +153,46 @@ func WithAddSuffixInLine(suffix string) lib.OutputOption {
 }
 
 func (t *text_out) marshalBytes(entry lib.Entry) ([]byte, error) {
-	entryCidr, err := entry.MarshalText(lib.GetIgnoreIPType(t.OnlyIPType))
+	prefixes, err := entry.MarshalPrefix(lib.GetIgnoreIPType(t.OnlyIPType))
 	if err != nil {
 		return nil, err
 	}
 
-	var buf bytes.Buffer
+	// header is the first line, and every prefix is written between before and after.
+	var header, before4, before6, after string
 	switch t.Type {
 	case TypeTextOut:
-		err = t.marshalBytesForTextOut(&buf, entryCidr)
+		before4, before6 = t.AddPrefixInLine, t.AddPrefixInLine
+		after = t.AddSuffixInLine + "\n"
 	case TypeClashRuleSetClassicalOut:
-		err = t.marshalBytesForClashRuleSetClassicalOut(&buf, entryCidr)
+		header = "payload:\n"
+		before4, before6 = "  - IP-CIDR,", "  - IP-CIDR6,"
+		after = "\n"
 	case TypeClashRuleSetIPCIDROut:
-		err = t.marshalBytesForClashRuleSetIPCIDROut(&buf, entryCidr)
+		header = "payload:\n"
+		before4, before6 = "  - '", "  - '"
+		after = "'\n"
 	case TypeSurgeRuleSetOut:
-		err = t.marshalBytesForSurgeRuleSetOut(&buf, entryCidr)
+		before4, before6 = "IP-CIDR,", "IP-CIDR6,"
+		after = t.AddSuffixInLine + "\n"
 	default:
 		return nil, lib.ErrNotSupportedFormat
 	}
-	if err != nil {
-		return nil, err
-	}
 
-	return buf.Bytes(), nil
-}
-
-func (t *text_out) marshalBytesForTextOut(buf *bytes.Buffer, entryCidr []string) error {
-	for _, cidr := range entryCidr {
-		if t.AddPrefixInLine != "" {
-			buf.WriteString(t.AddPrefixInLine)
-		}
-		buf.WriteString(cidr)
-		if t.AddSuffixInLine != "" {
-			buf.WriteString(t.AddSuffixInLine)
-		}
-		buf.WriteString("\n")
-	}
-	return nil
-}
-
-func (t *text_out) marshalBytesForClashRuleSetClassicalOut(buf *bytes.Buffer, entryCidr []string) error {
-	buf.WriteString("payload:\n")
-	for _, cidr := range entryCidr {
-		if !strings.Contains(cidr, ":") {
-			buf.WriteString("  - IP-CIDR,")
+	lineSize := len(before6) + len("255.255.255.255/32") + len(after)
+	buf := make([]byte, 0, len(header)+len(prefixes)*lineSize)
+	buf = append(buf, header...)
+	for _, prefix := range prefixes {
+		if prefix.Addr().Is4() {
+			buf = append(buf, before4...)
 		} else {
-			buf.WriteString("  - IP-CIDR6,")
+			buf = append(buf, before6...)
 		}
-		buf.WriteString(cidr)
-		buf.WriteString("\n")
+		buf = prefix.AppendTo(buf)
+		buf = append(buf, after...)
 	}
 
-	return nil
-}
-
-func (t *text_out) marshalBytesForClashRuleSetIPCIDROut(buf *bytes.Buffer, entryCidr []string) error {
-	buf.WriteString("payload:\n")
-	for _, cidr := range entryCidr {
-		buf.WriteString("  - '")
-		buf.WriteString(cidr)
-		buf.WriteString("'\n")
-	}
-
-	return nil
-}
-
-func (t *text_out) marshalBytesForSurgeRuleSetOut(buf *bytes.Buffer, entryCidr []string) error {
-	for _, cidr := range entryCidr {
-		if !strings.Contains(cidr, ":") {
-			buf.WriteString("IP-CIDR,")
-		} else {
-			buf.WriteString("IP-CIDR6,")
-		}
-		buf.WriteString(cidr)
-		if t.AddSuffixInLine != "" {
-			buf.WriteString(t.AddSuffixInLine)
-		}
-		buf.WriteString("\n")
-	}
-
-	return nil
+	return buf, nil
 }
 
 func (t *text_out) writeFile(filename string, data []byte) error {

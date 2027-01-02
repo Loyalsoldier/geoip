@@ -160,6 +160,7 @@ func (g *geolite2_asn_csv_in) process(file string, entries map[string]lib.Entry)
 	defer f.Close()
 
 	reader := csv.NewReader(f)
+	reader.ReuseRecord = true
 	// skip header line of the CSV
 	if _, err := reader.Read(); err != nil {
 		return fmt.Errorf("failed to read ASN CSV header: %w", err)
@@ -194,7 +195,9 @@ func (g *geolite2_asn_csv_in) process(file string, entries map[string]lib.Entry)
 			if err := entry.AddPrefix(strings.TrimSpace(record[0])); err != nil {
 				return err
 			}
-			entries[asn] = entry
+			if !got {
+				entries[asn] = entry
+			}
 
 		default: // it means user wants specific ASNs or customized lists with specific ASNs
 			if listArr, found := g.Want[strings.TrimSpace(record[1])]; found {
@@ -206,7 +209,9 @@ func (g *geolite2_asn_csv_in) process(file string, entries map[string]lib.Entry)
 					if err := entry.AddPrefix(strings.TrimSpace(record[0])); err != nil {
 						return err
 					}
-					entries[listName] = entry
+					if !got {
+						entries[listName] = entry
+					}
 				}
 			}
 		}

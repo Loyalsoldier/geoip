@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"slices"
 	"strings"
@@ -103,6 +102,7 @@ func (s *stdout) GetDescription() string {
 }
 
 func (s *stdout) Output(container lib.Container) error {
+	var buf []byte
 	for _, name := range s.filterAndSortList(container) {
 		entry, found := container.GetEntry(name)
 		if !found {
@@ -114,9 +114,12 @@ func (s *stdout) Output(container lib.Container) error {
 			continue
 		}
 
+		buf = buf[:0]
 		for _, cidr := range cidrList {
-			io.WriteString(os.Stdout, cidr+"\n")
+			buf = append(buf, cidr...)
+			buf = append(buf, '\n')
 		}
+		os.Stdout.Write(buf)
 	}
 
 	return nil

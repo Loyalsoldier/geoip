@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/Loyalsoldier/geoip/lib"
 	"github.com/klauspost/compress/zstd"
@@ -224,73 +225,53 @@ func (m *mrs_out) writeFile(filename string, ipRanges []netipx.IPRange) error {
 	return nil
 }
 
+// encoderPool reuses the encoders, as the internal buffers and tables of a new
+// one are much larger than most of the lists.
+var encoderPool sync.Pool
+
 func (m *mrs_out) convertToMrs(ipRanges []netipx.IPRange, w io.Writer) (err error) {
-	encoder, err := zstd.NewWriter(w)
-	if err != nil {
-		return err
+	encoder, ok := encoderPool.Get().(*zstd.Encoder)
+	if ok {
+		encoder.Reset(w)
+	} else {
+		encoder, err = zstd.NewWriter(w)
+		if err != nil {
+			return err
+		}
 	}
 	defer func() {
 		if closeErr := encoder.Close(); err == nil {
 			err = closeErr
 		}
+		encoder.Reset(nil) // release w
+		encoderPool.Put(encoder)
 	}()
 
+	count := uint64(len(ipRanges))
+	data := make([]byte, 0, 30+32*len(ipRanges))
+
 	// header
-	_, err = encoder.Write(mrsMagicBytes[:])
-	if err != nil {
-		return err
-	}
-
+	data = append(data, mrsMagicBytes[:]...)
 	// behavior
-	_, err = encoder.Write([]byte{1}) // RuleBehavior IPCIDR = 1
-	if err != nil {
-		return err
-	}
-
+	data = append(data, 1) // RuleBehavior IPCIDR = 1
 	// count
-	count := int64(len(ipRanges))
-	err = binary.Write(encoder, binary.BigEndian, count)
-	if err != nil {
-		return err
-	}
-
-	// extra (reserved for future using)
-	var extra []byte
-	err = binary.Write(encoder, binary.BigEndian, int64(len(extra)))
-	if err != nil {
-		return err
-	}
-	_, err = encoder.Write(extra)
-	if err != nil {
-		return err
-	}
+	data = binary.BigEndian.AppendUint64(data, count)
+	// length of extra (reserved for future using)
+	data = binary.BigEndian.AppendUint64(data, 0)
 
 	//
 	// rule
 	//
 	// version
-	_, err = encoder.Write([]byte{1})
-	if err != nil {
-		return err
-	}
-
+	data = append(data, 1)
 	// rule length
-	err = binary.Write(encoder, binary.BigEndian, int64(len(ipRanges)))
-	if err != nil {
-		return err
-	}
-
+	data = binary.BigEndian.AppendUint64(data, count)
 	for _, ipRange := range ipRanges {
-		err = binary.Write(encoder, binary.BigEndian, ipRange.From().As16())
-		if err != nil {
-			return err
-		}
-
-		err = binary.Write(encoder, binary.BigEndian, ipRange.To().As16())
-		if err != nil {
-			return err
-		}
+		from, to := ipRange.From().As16(), ipRange.To().As16()
+		data = append(data, from[:]...)
+		data = append(data, to[:]...)
 	}
 
-	return nil
+	_, err = encoder.Write(data)
+	return err
 }
